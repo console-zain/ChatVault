@@ -1,0 +1,98 @@
+import 'package:flutter/material.dart';
+
+import '../archive/archive_models.dart';
+import '../archive/archive_store.dart';
+import '../theme/vault_style.dart';
+import 'vault_home.dart';
+
+class ChatVaultApp extends StatefulWidget {
+  const ChatVaultApp({super.key});
+
+  @override
+  State<ChatVaultApp> createState() => _ChatVaultAppState();
+}
+
+class _ChatVaultAppState extends State<ChatVaultApp> {
+  bool light = false;
+  bool loading = false;
+  bool loadFailed = false;
+  List<PreviewChat> saved = [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (canManageArchive) loadArchive();
+  }
+
+  Future<void> loadArchive() async {
+    setState(() {
+      loading = true;
+      loadFailed = false;
+    });
+    try {
+      final archive = await loadPrivateArchive();
+      if (!mounted) return;
+      setState(() {
+        saved = archive.chats;
+        light = archive.light;
+      });
+    } on Exception {
+      if (mounted) setState(() => loadFailed = true);
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> updateTheme(bool value, BuildContext context) async {
+    if (!canManageArchive) {
+      setState(() => light = value);
+      return;
+    }
+    try {
+      await saveArchiveTheme(value);
+      if (mounted) setState(() => light = value);
+    } on Exception {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('The theme preference could not be saved.')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Chat Vault',
+      debugShowCheckedModeBanner: false,
+      theme: vaultTheme(Brightness.light),
+      darkTheme: vaultTheme(Brightness.dark),
+      themeMode: light ? ThemeMode.light : ThemeMode.dark,
+      home: Builder(builder: (context) {
+        if (loading) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator(semanticsLabel: 'Opening archive')),
+          );
+        }
+        if (loadFailed) {
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('The private archive could not be opened.'),
+                  TextButton(onPressed: loadArchive, child: const Text('Retry')),
+                ],
+              ),
+            ),
+          );
+        }
+        return VaultHome(
+          initialArchives: saved,
+          light: light,
+          onThemeChanged: (value) => updateTheme(value, context),
+        );
+      }),
+    );
+  }
+}

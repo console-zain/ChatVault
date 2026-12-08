@@ -1,0 +1,10 @@
+{
+  "name": "ChatVault",
+  "short_name": "ChatVault",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#111315",
+  "theme_color": "#111315",
+  "description": "Offline chat archive preview",
+  "prefer_related_applications": false
+}
