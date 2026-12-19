@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderSliverList;
 
 import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
 import '../import/whatsapp_import_page.dart';
 import '../theme/vault_style.dart';
+import 'archive_attachment_viewer.dart';
 import 'chat_details_page.dart';
 import 'message_bubble.dart';
 
@@ -31,17 +33,39 @@ class _ChatReaderState extends State<ChatReader> {
   late PreviewChat chat = widget.chat;
   final scroll = ScrollController();
   final forward = GlobalKey();
+  final beforeEntries = GlobalKey();
+  final afterEntries = GlobalKey();
   late int anchorIndex = widget.initialEventIndex ?? 0;
+  late final firstVisible = ValueNotifier(anchorIndex);
+  bool dateUpdateQueued = false;
+  bool jumpAtTop = false;
   bool searching = false;
   bool updatingStar = false;
   late int? highlighted = widget.initialEventIndex;
 
   @override
+  void initState() {
+    super.initState();
+    scroll.addListener(scheduleVisibleDate);
+  }
+
+  @override
   void dispose() {
+    firstVisible.dispose();
     query.dispose();
     searchFocus.dispose();
     scroll.dispose();
     super.dispose();
+  }
+
+  void openSearch() {
+    setState(() {
+      searching = true;
+      highlighted = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && searching) searchFocus.requestFocus();
+    });
   }
 
   Future<void> showSearchResults() async {
@@ -82,7 +106,7 @@ class _ChatReaderState extends State<ChatReader> {
                   ].nonNulls.join(' · ');
                   return ListTile(
                     title: Text(
-                      event.text ?? event.call ?? event.media ?? 'Archived entry',
+                      archiveEntryDisplayTitle(event),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -129,11 +153,64 @@ class _ChatReaderState extends State<ChatReader> {
     widget.onArchiveChanged?.call(id, updated);
   }
 
-  void jumpToEntry(int index) {
+  void scheduleVisibleDate() {
+    if (dateUpdateQueued) return;
+    dateUpdateQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      dateUpdateQueued = false;
+      if (!mounted || !scroll.hasClients || !scroll.position.hasViewportDimension) return;
+
+      var top = scroll.position.viewportDimension;
+      int? index;
+      for (final (key, backwards) in [(beforeEntries, true), (afterEntries, false)]) {
+        final sliver = key.currentContext?.findRenderObject();
+        if (sliver is! RenderSliverList) continue;
+        final viewport = RenderAbstractViewport.of(sliver);
+        for (var child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
+          if (!child.hasSize) continue;
+          final y = child.localToGlobal(Offset.zero, ancestor: viewport).dy;
+          if (y >= top || y + child.size.height <= 0) continue;
+          top = y;
+          final childIndex = sliver.indexOf(child);
+          index = backwards ? anchorIndex - childIndex - 1 : anchorIndex + childIndex;
+        }
+      }
+      if (index != null) firstVisible.value = index;
+    });
+  }
+
+  Future<void> jumpToDate() async {
+    final starts = chat.dateStarts;
+    final dates = starts.keys.toList()..sort();
+    if (dates.isEmpty) return;
+    final entry = chat.events.elementAtOrNull(firstVisible.value);
+    final current = entry?.date ?? entry?.sourceDate;
+    final initial = current != null && starts.containsKey(current) ? current : dates.first;
+    String dateKey(DateTime date) => date.toIso8601String().split('T').first;
+
+    searchFocus.unfocus();
+    final picked = await showDatePicker(
+      context: context,
+      helpText: 'Jump to date',
+      confirmText: 'Jump',
+      firstDate: DateTime.parse(dates.first),
+      lastDate: DateTime.parse(dates.last),
+      initialDate: DateTime.parse(initial),
+      initialEntryMode: DatePickerEntryMode.calendarOnly,
+      selectableDayPredicate: (date) => starts.containsKey(dateKey(date)),
+    );
+    if (!mounted || picked == null) return;
+    final index = chat.dateStarts[dateKey(picked)];
+    if (index != null) jumpToEntry(index, atTop: true);
+  }
+
+  void jumpToEntry(int index, {bool atTop = false}) {
     if (index < 0 || index >= chat.events.length) return;
+    firstVisible.value = index;
     setState(() {
       anchorIndex = index;
-      highlighted = index;
+      jumpAtTop = atTop;
+      highlighted = atTop ? null : index;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && scroll.hasClients) scroll.jumpTo(0);
@@ -202,16 +279,29 @@ class _ChatReaderState extends State<ChatReader> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final events = chat.events;
+    scheduleVisibleDate();
     Widget buildEntry(int index) {
       final event = events[index];
+      final bubble = MessageBubble(
+        event: event,
+        showSender: index == 0 || events[index - 1].sender != event.sender,
+        highlighted: index == highlighted,
+      );
+      if (event.date != null) {
+        return ValueListenableBuilder(
+          key: ValueKey((event.id, index)),
+          valueListenable: firstVisible,
+          child: bubble,
+          builder: (_, visible, child) => Opacity(
+            opacity: visible == index ? 0 : 1,
+            child: child,
+          ),
+        );
+      }
       return GestureDetector(
         key: ValueKey((event.id, index)),
         onLongPress: hasPrivateArchive && event.id != null ? () => toggleStar(event) : null,
-        child: MessageBubble(
-          event: event,
-          showSender: index == 0 || events[index - 1].sender != event.sender,
-          highlighted: index == highlighted,
-        ),
+        child: bubble,
       );
     }
 
@@ -220,32 +310,79 @@ class _ChatReaderState extends State<ChatReader> {
         Expanded(
           child: ColoredBox(
             color: scheme.surface.withValues(alpha: .64),
-            child: CustomScrollView(
-              key: PageStorageKey((chat.id, widget.initialEventIndex)),
-              controller: scroll,
-              center: forward,
-              anchor: anchorIndex == 0 ? 0 : .4,
-              semanticChildCount: events.length,
-              slivers: [
-                if (anchorIndex > 0)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => buildEntry(anchorIndex - index - 1),
-                        childCount: anchorIndex,
-                        semanticIndexCallback: (_, index) => anchorIndex - index - 1,
+            child: Stack(
+              children: [
+                NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (_) {
+                    scheduleVisibleDate();
+                    return false;
+                  },
+                  child: CustomScrollView(
+                    key: PageStorageKey((chat.id, widget.initialEventIndex)),
+                    controller: scroll,
+                    center: forward,
+                    anchor: anchorIndex == 0 || jumpAtTop ? 0 : .4,
+                    semanticChildCount: events.length,
+                    slivers: [
+                      if (anchorIndex > 0)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          sliver: SliverList(
+                            key: beforeEntries,
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) => buildEntry(anchorIndex - index - 1),
+                              childCount: anchorIndex,
+                              semanticIndexCallback: (_, index) => anchorIndex - index - 1,
+                            ),
+                          ),
+                        ),
+                      SliverPadding(
+                        key: forward,
+                        padding: EdgeInsets.fromLTRB(16, anchorIndex == 0 ? 16 : 0, 16, 16),
+                        sliver: SliverList(
+                          key: afterEntries,
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) => buildEntry(anchorIndex + index),
+                            childCount: events.length - anchorIndex,
+                            semanticIndexOffset: anchorIndex,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                SliverPadding(
-                  key: forward,
-                  padding: EdgeInsets.fromLTRB(16, anchorIndex == 0 ? 16 : 0, 16, 16),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) => buildEntry(anchorIndex + index),
-                      childCount: events.length - anchorIndex,
-                      semanticIndexOffset: anchorIndex,
+                ),
+                Positioned(
+                  top: 8,
+                  left: 16,
+                  right: 16,
+                  child: IgnorePointer(
+                    child: ValueListenableBuilder(
+                      valueListenable: firstVisible,
+                      builder: (context, index, _) {
+                        final event = events.elementAtOrNull(index);
+                        final date = event?.date ?? event?.sourceDate;
+                        final label = date != null
+                            ? formatArchiveDate(date)
+                            : event?.dateUncertain == true ? 'Date uncertain' : null;
+                        if (label == null) return const SizedBox.shrink();
+                        return Center(
+                          child: Semantics(
+                            container: true,
+                            excludeSemantics: true,
+                            label: 'Visible date: $label',
+                            child: DecoratedBox(
+                              decoration: ShapeDecoration(
+                                color: scheme.surface,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                child: Text(label, style: Theme.of(context).textTheme.labelSmall),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -265,23 +402,20 @@ class _ChatReaderState extends State<ChatReader> {
                   if (searching)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Semantics(
-                        label: 'Find in chat',
-                        child: TextField(
-                          controller: query,
-                          focusNode: searchFocus,
-                          autofocus: true,
-                          textInputAction: TextInputAction.search,
-                          onSubmitted: (_) => showSearchResults(),
-                          onChanged: (_) => setState(() => highlighted = null),
-                          decoration: vaultSearchDecoration(
-                            context,
-                            hint: 'Find in chat',
-                            suffixIcon: IconButton(
-                              tooltip: 'Show search results',
-                              onPressed: showSearchResults,
-                              icon: const Icon(Icons.search),
-                            ),
+                      child: TextField(
+                        controller: query,
+                        focusNode: searchFocus,
+                        autofillHints: null,
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => showSearchResults(),
+                        onChanged: (_) => setState(() => highlighted = null),
+                        decoration: vaultSearchDecoration(
+                          context,
+                          hint: 'Find in chat',
+                          suffixIcon: IconButton(
+                            tooltip: 'Show search results',
+                            onPressed: showSearchResults,
+                            icon: const Icon(Icons.search),
                           ),
                         ),
                       ),
@@ -292,15 +426,22 @@ class _ChatReaderState extends State<ChatReader> {
                       const SizedBox(width: 8),
                       const Expanded(child: Text('Read-only archive')),
                       IconButton(
+                        tooltip: 'Jump to date',
+                        onPressed: chat.dateStarts.isEmpty ? null : jumpToDate,
+                        icon: const Icon(Icons.calendar_today_outlined),
+                      ),
+                      IconButton(
                         tooltip: searching
                             ? 'Close chat search'
                             : 'Search messages',
                         icon: Icon(searching ? Icons.close : Icons.search),
-                        onPressed: () => setState(() {
-                          searching = !searching;
-                          highlighted = null;
-                          if (!searching) query.clear();
-                        }),
+                        onPressed: searching
+                            ? () => setState(() {
+                                searching = false;
+                                highlighted = null;
+                                query.clear();
+                              })
+                            : openSearch,
                       ),
                     ],
                   ),
@@ -315,18 +456,41 @@ class _ChatReaderState extends State<ChatReader> {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: widget.standalone,
-        title: Row(
-          children: [
-            ChatAvatar(chat, radius: 16),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                chat.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+        title: TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.onSurface,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            minimumSize: const Size(0, 48),
+            shape: const RoundedRectangleBorder(),
+          ),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ChatDetails(
+              chat,
+              onArchiveChanged: updateArchive,
+              onJump: jumpToEntry,
+              onOpenGroup: openGroup,
+              onSearch: openSearch,
             ),
-          ],
+          )),
+          child: Semantics(
+            label: 'Chat details for ${chat.name}',
+            excludeSemantics: true,
+            child: Row(
+              children: [
+                ChatAvatar(chat, radius: 16),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    chat.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).appBarTheme.titleTextStyle ??
+                        Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
         actions: [
           if (canManageArchive)
@@ -335,26 +499,6 @@ class _ChatReaderState extends State<ChatReader> {
               icon: const Icon(Icons.add),
               onPressed: addImport,
             ),
-          IconButton(
-            tooltip: 'Chat details',
-            icon: const Icon(Icons.info_outline),
-            onPressed: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute<void>(
-              builder: (_) => ChatDetails(
-                chat,
-                onArchiveChanged: updateArchive,
-                onJump: jumpToEntry,
-                onOpenGroup: openGroup,
-                onSearch: () {
-                  setState(() => searching = true);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) searchFocus.requestFocus();
-                  });
-                },
-              ),
-            )),
-          ),
         ],
       ),
       body: body,

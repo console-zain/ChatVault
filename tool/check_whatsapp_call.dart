@@ -51,5 +51,9 @@ void main() {
   assert(mixed.dateOrder == WhatsAppDateOrder.unknown);
   assert(mixed.events.first.callSortKey == null);
   assert(parseWhatsAppText(unresolved).events.single.date == null);
+  final fallback = parseWhatsAppText(unresolved, fallbackDateOrder: WhatsAppDateOrder.dayFirst);
+  assert(fallback.events.single.date == '2026-03-02');
+  final evidenced = parseWhatsAppText(ambiguous, fallbackDateOrder: WhatsAppDateOrder.dayFirst);
+  assert(evidenced.events.first.date == '2026-02-03');
   assert(parseWhatsAppText('$unresolved\n[2/30/26, 4:55 PM] Invalid').events.single.date == null);
 }

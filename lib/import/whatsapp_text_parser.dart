@@ -4,6 +4,19 @@ enum WhatsAppDateOrder { unknown, monthFirst, dayFirst }
 
 const whatsAppOmittedMedia = 'Media omitted by WhatsApp';
 
+enum WhatsAppMediaKind {
+  media('Media'),
+  image('Image'),
+  document('Document'),
+  audio('Audio'),
+  video('Video'),
+  sticker('Sticker');
+
+  const WhatsAppMediaKind(this.label);
+
+  final String label;
+}
+
 typedef WhatsAppEvent = ({
   String rawTimestamp,
   String? date,
@@ -41,9 +54,11 @@ final _encryptionNotice = RegExp(
 WhatsAppTranscript parseWhatsAppText(
   String source, {
   WhatsAppDateOrder? dateOrder,
+  WhatsAppDateOrder fallbackDateOrder = WhatsAppDateOrder.unknown,
 }) {
   final lines = const LineSplitter().convert(source);
-  final order = dateOrder ?? _detectDateOrder(lines);
+  final detected = dateOrder ?? _detectDateOrder(lines);
+  final order = dateOrder ?? (detected == WhatsAppDateOrder.unknown ? fallbackDateOrder : detected);
   var ambiguousDates = 0;
   final preamble = <String>[];
   final events = <WhatsAppEvent>[];
@@ -95,7 +110,8 @@ WhatsAppTranscript parseWhatsAppText(
     if (ambiguous) ambiguousDates++;
     final date = ambiguous ? _parseDate(header, order)! : sourceDate;
     final payload = line.substring(header.end);
-    final match = _encryptionNotice.hasMatch(payload)
+    final match = _encryptionNotice.hasMatch(payload) ||
+            (header[1] != null && whatsAppSystemNotice(payload) != null)
         ? null
         : _sender.firstMatch(payload);
     final sender = match?[1]?.trim();
@@ -151,9 +167,61 @@ final _androidAttachmentMarker = RegExp(
 );
 final _directionMarks = RegExp(r'[\u200e\u200f\u202a-\u202e]');
 
+// shortcut: recognizes English markers, extend with redacted locale samples.
+final _forwardedMarker = RegExp(r'^[\u200e\u200f]*\[Forwarded\](?:\s+|$)');
+final _omittedMarker = RegExp(
+  r'^<(media|image|document|audio|voice message|video|video message|sticker) omitted>'
+  r'(?=[ \t\r\n\u00a0\u202f]|$)',
+  caseSensitive: false,
+);
+
+String? whatsAppForwardedBody(String? body) {
+  if (body == null) return null;
+  final marker = _forwardedMarker.firstMatch(body);
+  return marker == null ? null : body.substring(marker.end);
+}
+
+final _leadingMarks = RegExp(r'^[\u200e\u200f\u202a-\u202e]+');
+final _documentName = RegExp(r'^[^<>/\\\r\n]+\.[A-Za-z0-9]{1,12}$');
+final _mediaName = RegExp(
+  r'^[^<>/\\\r\n]+\.(?:jpe?g|png|webp|gif|heic|mp4|mov|3gp|opus|ogg|mp3|m4a|wav)$',
+  caseSensitive: false,
+);
+final _systemNotice = RegExp(r'^[\u200e\u200f]*-[ \t]+([^\r\n]+)$');
+final _historyAction = RegExp(r'\.\s+Send (?:message|chat) history\.?$', caseSensitive: false);
+
+String? whatsAppSystemNotice(String? body) {
+  if (body == null) return null;
+  final message = _systemNotice.firstMatch(body.trim())?[1];
+  return message?.replaceFirst(_historyAction, '');
+}
+
+({WhatsAppMediaKind kind, String? name, String? caption})? whatsAppOmission(String? body) {
+  if (body == null) return null;
+  final normalized = body.trimLeft().replaceFirst(_leadingMarks, '');
+  final marker = _omittedMarker.firstMatch(normalized);
+  if (marker == null) return null;
+  final kind = switch (marker[1]!.toLowerCase()) {
+    'image' => WhatsAppMediaKind.image,
+    'document' => WhatsAppMediaKind.document,
+    'audio' || 'voice message' => WhatsAppMediaKind.audio,
+    'video' || 'video message' => WhatsAppMediaKind.video,
+    'sticker' => WhatsAppMediaKind.sticker,
+    _ => WhatsAppMediaKind.media,
+  };
+  final tail = normalized.substring(marker.end).trim();
+  final isName = (kind == WhatsAppMediaKind.document ? _documentName : _mediaName).hasMatch(tail);
+  return (
+    kind: kind,
+    name: isName ? tail : null,
+    caption: tail.isEmpty || isName ? null : tail,
+  );
+}
+
 String? _attachmentReference(String body) {
-  final normalized = body.replaceAll(_directionMarks, '').trim();
-  if (normalized.toLowerCase() == '<media omitted>') return whatsAppOmittedMedia;
+  final content = whatsAppForwardedBody(body) ?? body;
+  if (whatsAppOmission(content) != null) return whatsAppOmittedMedia;
+  final normalized = content.replaceAll(_directionMarks, '').trim();
   final captured = (_attachmentMarker.firstMatch(normalized)?[1] ??
       _androidAttachmentMarker.firstMatch(normalized)?[1])?.trim();
   return captured != null && captured.isNotEmpty ? captured : null;

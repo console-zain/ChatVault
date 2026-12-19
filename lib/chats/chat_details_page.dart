@@ -5,8 +5,9 @@ import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
 import '../settings/archive_backup_page.dart';
 import '../theme/vault_style.dart';
+import 'archive_delete_undo.dart';
 import 'chat_detail_entries.dart';
-import 'locked_chats_page.dart';
+import 'chat_password_dialog.dart';
 
 class ChatDetails extends StatefulWidget {
   const ChatDetails(this.chat, {
@@ -30,6 +31,7 @@ class ChatDetails extends StatefulWidget {
 class _ChatDetailsState extends State<ChatDetails> {
   late PreviewChat chat = widget.chat;
   bool busy = false;
+  String? pendingImportDeletion;
   late Future<List<ArchiveGroupMember>> groupLinks = listArchiveGroupLinks(chat.id);
 
   Future<void> changeGroupLink(
@@ -37,13 +39,13 @@ class _ChatDetailsState extends State<ChatDetails> {
     bool confirmed,
   ) async {
     if (busy) return;
-    final peer = chat.memberNames.entries.singleWhere((member) => member.key != chat.ownSender);
+    final peer = chat.name;
     final approved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(confirmed ? 'Confirm same person?' : 'Remove group link?'),
         content: Text(confirmed
-            ? 'Confirm that ${peer.value} in this chat is ${entry.memberName} in ${entry.groupName}.'
+            ? 'Confirm that $peer in this chat is ${entry.memberName} in ${entry.groupName}.'
             : '${entry.groupName} will be removed from Groups in common for this contact.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
@@ -57,6 +59,10 @@ class _ChatDetailsState extends State<ChatDetails> {
     if (approved != true || !mounted) return;
     setState(() => busy = true);
     try {
+      if (!confirmed &&
+          (!await confirmDeleteAfterUndoWindow(context, 'Group link scheduled for removal.') || !mounted)) {
+        return;
+      }
       await saveArchiveGroupLink(chat.id, entry, confirmed);
       if (mounted) setState(() => groupLinks = listArchiveGroupLinks(chat.id));
     } on Exception {
@@ -104,6 +110,10 @@ class _ChatDetailsState extends State<ChatDetails> {
     if (busy) return;
     setState(() => busy = true);
     try {
+      if (remove &&
+          (!await confirmDeleteAfterUndoWindow(context, 'Picture scheduled for removal.') || !mounted)) {
+        return;
+      }
       final picture = remove ? null : await chooseArchivePicture();
       if (!mounted || (!remove && picture == null)) return;
       final updated = await saveArchivePicture(chat.id, picture);
@@ -190,34 +200,29 @@ class _ChatDetailsState extends State<ChatDetails> {
     }
   }
 
-  Future<void> lockChat() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Lock this chat?'),
-        content: Text(
-          '${chat.name} will move to Settings → Locked chats. '
-          'It will disappear from Chats, Calls, search, and regular backups.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue')),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    final result = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => LockedChatsPage(chatToLock: chat.id)),
-    );
-    if (result != null && mounted) {
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop();
-      widget.onArchiveChanged(null);
-      if (result == 'cleanup_pending') {
-        messenger.showSnackBar(const SnackBar(
-          content: Text('The chat was hidden. Open Locked chats to retry storage cleanup.'),
-        ));
+  Future<void> removeLock() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final removed = await showChatPasswordDialog(
+        context,
+        chatId: chat.id,
+        chatName: chat.name,
+        action: ChatPasswordAction.remove,
+      );
+      if (!mounted || !removed) return;
+      final updated = await openPrivateChat(chat.id);
+      if (!mounted) return;
+      setState(() => chat = updated);
+      widget.onArchiveChanged(updated);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('The chat could not be refreshed.')),
+        );
       }
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -252,6 +257,8 @@ class _ChatDetailsState extends State<ChatDetails> {
         ),
       );
       if (confirmed != true || !mounted) return;
+      setState(() => pendingImportDeletion = id);
+      if (!await confirmDeleteAfterUndoWindow(context, 'Import scheduled for deletion.') || !mounted) return;
       final updated = await deleteArchiveImport(chat.id, id, impact);
       if (!mounted) return;
       if (updated == null) {
@@ -267,8 +274,22 @@ class _ChatDetailsState extends State<ChatDetails> {
         );
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          pendingImportDeletion = null;
+        });
+      }
     }
+  }
+
+  Future<void> openRecords(Widget Function(PreviewChat) page) async {
+    final index = await Navigator.of(context).push<int>(
+      MaterialPageRoute(builder: (_) => page(chat)),
+    );
+    if (!mounted || index == null) return;
+    Navigator.of(context).pop();
+    widget.onJump(index);
   }
 
   @override
@@ -333,6 +354,24 @@ class _ChatDetailsState extends State<ChatDetails> {
                 widget.onSearch();
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.perm_media_outlined),
+              title: const Text('Media'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: busy ? null : () => openRecords(chatMediaPage),
+            ),
+            ListTile(
+              leading: const Icon(Icons.call_outlined),
+              title: const Text('Calls'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: busy ? null : () => openRecords(chatCallsPage),
+            ),
+            if (canManageArchive && chat.locked)
+              ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: const Text('Remove lock'),
+                onTap: busy ? null : removeLock,
+              ),
             if (chat.members.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text(
@@ -341,9 +380,11 @@ class _ChatDetailsState extends State<ChatDetails> {
               ),
               for (final entry in chat.memberNames.entries)
                 ListTile(
-                  title: Text(entry.value),
-                  subtitle: entry.key == entry.value ? null : Text('Imported as ${entry.key}'),
-                  onTap: !hasPrivateArchive || busy ? null : () => editChat(sourceLabel: entry.key),
+                  title: Text(chat.displayMemberName(entry.key)),
+                  subtitle: entry.key == chat.displayMemberName(entry.key) ? null : Text('Imported as ${entry.key}'),
+                  onTap: busy ? null : entry.key == chat.personalContactKey
+                      ? () => editChat()
+                      : hasPrivateArchive ? () => editChat(sourceLabel: entry.key) : null,
                 ),
             ],
             if (hasPrivateArchive &&
@@ -399,7 +440,7 @@ class _ChatDetailsState extends State<ChatDetails> {
             ],
             const SizedBox(height: 16),
             ...chatDetailEntries(context, chat, widget.onJump),
-            if (hasPrivateArchive)
+            if (canManageArchive)
               ListTile(
                 title: const Text('Export chat'),
                 trailing: const Icon(Icons.chevron_right),
@@ -407,20 +448,13 @@ class _ChatDetailsState extends State<ChatDetails> {
                   MaterialPageRoute<void>(builder: (_) => ArchiveBackupPage.export(scope: chat.name, chat: chat)),
                 ),
               ),
-            if (hasPrivateArchive)
-              ListTile(
-                leading: const Icon(Icons.lock_outline),
-                title: const Text('Lock chat'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: busy ? null : lockChat,
-              ),
             Text('Imported files', style: text.titleMedium),
             if (chat.imports.isEmpty)
               ListTile(
                 leading: const Icon(Icons.description_outlined),
                 title: Text(chat.file),
               ),
-            for (final source in chat.imports)
+            for (final source in chat.imports.where((source) => source.id != pendingImportDeletion))
               ListTile(
                 leading: const Icon(Icons.description_outlined),
                 title: Text(source.name),

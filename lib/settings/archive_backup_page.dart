@@ -1,3 +1,6 @@
+import 'dart:ui' show SemanticsRole;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../archive/archive_store.dart';
@@ -25,6 +28,8 @@ class _ArchiveBackupPageState extends State<ArchiveBackupPage> {
   String? exported;
 
   Future<void> export(bool media) async {
+    // Keep the active export button focused while the backup is prepared.
+    if (busy) return;
     setState(() { busy = true; error = null; });
     try {
       final file = await exportArchiveBackup(widget.chat?.id, media);
@@ -42,8 +47,9 @@ class _ArchiveBackupPageState extends State<ArchiveBackupPage> {
       await discardArchiveBackup();
       final result = await pickArchiveBackup();
       if (mounted) setState(() => review = result);
-    } on Exception {
-      if (mounted) setState(() => error = 'Choose an intact ChatVault backup within the 256 MiB limit.');
+    } catch (_) {
+      final limit = kIsWeb ? 64 : 256;
+      if (mounted) setState(() => error = 'Choose an intact ChatVault backup within the $limit MiB limit.');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -78,15 +84,32 @@ class _ArchiveBackupPageState extends State<ArchiveBackupPage> {
   Widget build(BuildContext context) {
     final inspected = review;
     final file = exported;
-    return PopScope(
+    final backLabel = MaterialLocalizations.of(context).backButtonTooltip;
+    final page = PopScope(
       canPop: !busy,
       child: Scaffold(
         appBar: AppBar(
+          leading: Center(
+            child: Tooltip(
+              message: backLabel,
+              excludeFromSemantics: true,
+              child: IconButton(
+                onPressed: busy ? null : () => Navigator.maybePop(context),
+                icon: Semantics(
+                  label: backLabel,
+                  excludeSemantics: true,
+                  child: const BackButtonIcon(),
+                ),
+              ),
+            ),
+          ),
           title: Text(widget.restoring ? 'Restore backup' : 'Export backup'),
         ),
         body: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: widget.restoring
+                ? const EdgeInsets.all(16)
+                : const EdgeInsets.fromLTRB(24, 24, 24, 24),
             children: [
               if (widget.restoring) ...[
                 const Text('Choose a ChatVault text backup or media ZIP to review before restoring.'),
@@ -109,31 +132,61 @@ class _ArchiveBackupPageState extends State<ArchiveBackupPage> {
               ] else ...[
                 Text(widget.scope, style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 8),
-                const Text('Choose a format, then choose where Android saves your backup. Files can be read by anyone with access to that destination.'),
-                const SizedBox(height: 16),
+                Text(kIsWeb
+                    ? 'Choose a format to download. Anyone with the file can read it.'
+                    : 'Choose a format, then choose where Android saves your backup. Files can be read by anyone with access to that destination.'),
+                if (kIsWeb && widget.chat == null) ...[
+                  const SizedBox(height: 8),
+                  const Text('Locked chats are excluded.'),
+                ],
+                if (kIsWeb && widget.chat?.locked == true) ...[
+                  const SizedBox(height: 8),
+                  const Text('This backup will include the unlocked chat.'),
+                ],
+                const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: busy ? null : () => export(false),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    visualDensity: VisualDensity.standard,
+                  ),
+                  onPressed: () => export(false),
                   child: const Text('Text only'),
                 ),
+                const SizedBox(height: 12),
                 OutlinedButton(
-                  onPressed: busy ? null : () => export(true),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    visualDensity: VisualDensity.standard,
+                  ),
+                  onPressed: () => export(true),
                   child: const Text('Include media in ZIP'),
                 ),
                 if (file != null) ...[
                   const SizedBox(height: 16),
-                  Text('Saved $file'),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(kIsWeb ? 'Download started for $file' : 'Saved $file'),
+                  ),
                 ],
               ],
-              if (busy) const LinearProgressIndicator(semanticsLabel: 'Working on backup'),
+              if (busy)
+                Semantics(
+                  liveRegion: true,
+                  child: const LinearProgressIndicator(semanticsLabel: 'Working on backup'),
+                ),
               if (error case final String message)
                 Padding(
                   padding: const EdgeInsets.only(top: 16),
-                  child: Text(message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ),
                 ),
             ],
           ),
         ),
       ),
     );
+    return Semantics(container: true, role: SemanticsRole.main, child: page);
   }
 }

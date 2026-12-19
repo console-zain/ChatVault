@@ -1,9 +1,11 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../archive/archive_models.dart';
 
+const vaultEmojiFamily = 'ChatVault Emoji';
 const double vaultCornerRadius = 16;
 const _roundedPanel = RoundedRectangleBorder(
   borderRadius: BorderRadius.all(Radius.circular(vaultCornerRadius)),
@@ -15,9 +17,13 @@ InputDecoration vaultSearchDecoration(
   Widget? prefixIcon,
   Widget? suffixIcon,
 }) {
-  const shape = OutlineInputBorder(
-    borderRadius: BorderRadius.all(Radius.circular(999)),
-    borderSide: BorderSide.none,
+  final theme = Theme.of(context);
+  final scheme = theme.colorScheme;
+  final shape = OutlineInputBorder(
+    borderRadius: const BorderRadius.all(Radius.circular(999)),
+    borderSide: theme.brightness == Brightness.light
+        ? BorderSide(color: scheme.outline)
+        : BorderSide.none,
   );
   return InputDecoration(
     hintText: hint,
@@ -29,7 +35,7 @@ InputDecoration vaultSearchDecoration(
     border: shape,
     enabledBorder: shape,
     focusedBorder: shape.copyWith(
-      borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.5),
+      borderSide: BorderSide(color: scheme.primary, width: 1.5),
     ),
   );
 }
@@ -49,6 +55,7 @@ ThemeData vaultTheme(Brightness brightness) {
             : const Color(0xff505449),
         primary: accent,
         onPrimary: dark ? canvas : Colors.white,
+        outline: dark ? null : const Color(0xff74776b),
         primaryContainer: dark
             ? const Color(0xff263819)
             : const Color(0xffd8eaca),
@@ -56,6 +63,8 @@ ThemeData vaultTheme(Brightness brightness) {
       );
   return ThemeData(
     colorScheme: scheme,
+    fontFamily: kIsWeb ? 'Roboto' : null,
+    fontFamilyFallback: kIsWeb ? const [vaultEmojiFamily] : null,
     scaffoldBackgroundColor: canvas,
     appBarTheme: AppBarTheme(
       backgroundColor: canvas,
@@ -66,6 +75,10 @@ ThemeData vaultTheme(Brightness brightness) {
     cardTheme: const CardThemeData(shape: _roundedPanel),
     dialogTheme: const DialogThemeData(shape: _roundedPanel),
     bottomSheetTheme: const BottomSheetThemeData(shape: _roundedPanel),
+    navigationRailTheme: dark ? null : NavigationRailThemeData(
+      indicatorColor: scheme.primary,
+      selectedIconTheme: IconThemeData(color: scheme.onPrimary),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: surface,
@@ -82,16 +95,20 @@ class GlassSurface extends StatelessWidget {
     required this.child,
     this.radius = vaultCornerRadius,
     this.padding = const EdgeInsets.all(12),
+    this.tintOpacity,
   });
 
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry padding;
+  final double? tintOpacity;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final solid = MediaQuery.highContrastOf(context);
+    final light = theme.brightness == Brightness.light;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
@@ -103,8 +120,8 @@ class GlassSurface extends StatelessWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                scheme.surface.withValues(alpha: solid ? 1 : .96),
-                scheme.surface.withValues(alpha: solid ? 1 : .78),
+                scheme.surface.withValues(alpha: solid ? 1 : (light ? .96 : tintOpacity ?? .96)),
+                scheme.surface.withValues(alpha: solid ? 1 : (light ? .90 : tintOpacity ?? .78)),
               ],
             ),
             border: Border.all(color: scheme.onSurface.withValues(alpha: .16)),

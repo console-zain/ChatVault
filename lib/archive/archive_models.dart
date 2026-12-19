@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../import/whatsapp_text_parser.dart' show whatsAppOmittedMedia;
+import '../import/whatsapp_text_parser.dart'
+    show WhatsAppMediaKind, whatsAppForwardedBody, whatsAppOmission, whatsAppOmittedMedia, whatsAppSystemNotice;
 
 typedef ArchiveAttachment = ({String id, String name, String mimeType});
 
@@ -33,6 +34,7 @@ class PreviewChat {
       kind = chat.kind,
       ownSender = chat.ownSender,
       pinned = chat.pinned,
+      locked = chat.locked,
       summary = true,
       picture = chat.picture,
       unmatchedMedia = const [],
@@ -44,7 +46,7 @@ class PreviewChat {
       adjacentSourcePairs = const {},
       imports = chat.imports,
       members = chat.members,
-      events = chat.events.where((event) => event.call != null).toList(growable: false);
+      events = chat.locked ? const [] : chat.events.where((event) => event.call != null).toList(growable: false);
 
   PreviewChat(Map<String, dynamic> json)
     : id = json['id'] as String,
@@ -55,6 +57,7 @@ class PreviewChat {
       kind = json['kind'] as String?,
       ownSender = json['ownSender'] as String?,
       pinned = json['pinned'] == true,
+      locked = json['locked'] == true,
       summary = json['summary'] == true,
       picture = json['picture'] is String ? base64Decode(json['picture'] as String) : null,
       unmatchedMedia = _attachments(json['unmatchedMedia']),
@@ -75,15 +78,33 @@ class PreviewChat {
         for (final item in json['imports'] as List<dynamic>? ?? [])
           (id: item['id'] as String, name: item['name'] as String),
       ],
-      members = (json['members'] as List<dynamic>? ?? []).cast<String>(),
-      events = (json['messages'] as List<dynamic>)
-          .cast<Map<String, dynamic>>()
-          .map(PreviewEvent.new)
-          .toList(growable: false);
+      members = (json['members'] as List<dynamic>? ?? []).cast<String>() {
+    final contact = personalContactKey;
+    final labels = {
+      if (contact != null) ...[
+        contact,
+        memberNames[contact],
+        for (final alias in sourceAliases.entries)
+          if (alias.value == contact) alias.key,
+      ],
+    }.nonNulls.toSet();
+    events = [
+      for (final event in (json['messages'] as List).cast<Map<String, dynamic>>())
+        PreviewEvent(
+          event,
+          senderAlias: event['side'] != 'out' &&
+                  labels.contains(event['memberKey'] ?? event['sourceSender'] ?? event['sender'])
+              ? name
+              : null,
+          contactLabels: labels,
+          contactAlias: name,
+        ),
+    ];
+  }
 
   final String id, name, initials, avatar, type, file;
   final String? phone, kind, ownSender;
-  final bool pinned, summary;
+  final bool pinned, locked, summary;
   final Uint8List? picture;
   final List<ArchiveAttachment> unmatchedMedia;
   final int skippedMedia;
@@ -91,15 +112,33 @@ class PreviewChat {
   final Map<String, String> memberNames, sourceAliases;
   final List<({String id, String name})> imports;
   final Set<(String, String)> adjacentSourcePairs;
-  final List<PreviewEvent> events;
+  late final List<PreviewEvent> events;
+
+  late final String? personalContactKey =
+      kind == 'personal' && memberNames.length == 2 && memberNames.containsKey(ownSender)
+          ? memberNames.keys.singleWhere((key) => key != ownSender)
+          : null;
+
+  String displayMemberName(String key) => key == personalContactKey ? name : memberNames[key]!;
+
+  late final Map<String, int> dateStarts = _dateStarts();
+
+  Map<String, int> _dateStarts() {
+    final starts = <String, int>{};
+    for (final (index, event) in events.indexed) {
+      final date = event.date;
+      if (date != null) starts.putIfAbsent(date, () => index);
+    }
+    return Map.unmodifiable(starts);
+  }
 }
 
 String formatArchiveDate(String isoDate) {
   final date = DateTime.tryParse(isoDate);
   if (date == null) return isoDate;
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
   ];
   return '${date.day.toString().padLeft(2, '0')}/${months[date.month - 1]}/${date.year.toString().padLeft(4, '0')}';
 }
@@ -110,8 +149,12 @@ final _archiveClock = RegExp(
 );
 
 class PreviewEvent {
-  PreviewEvent(Map<String, dynamic> json)
-    : id = json['id'] as String?,
+  PreviewEvent(
+    Map<String, dynamic> json, {
+    String? senderAlias,
+    Set<String> contactLabels = const {},
+    String? contactAlias,
+  }) : id = json['id'] as String?,
       outgoing = json['side'] == 'out',
       starred = json['starred'] == true,
       possibleDuplicate = json['possibleDuplicate'] == true,
@@ -121,30 +164,53 @@ class PreviewEvent {
       timePrecision = json['timePrecision'] as String?,
       memberKey = (json['memberKey'] ?? json['sourceSender']) as String?,
       date = json['date'] as String?,
-      sender = json['sender'] as String?,
+      sourceDate = json['sourceDate'] as String?,
+      sender = senderAlias ?? json['sender'] as String?,
       text = json['text'] as String?,
       time = json['time'] as String?,
-      media = json['media'] as String?,
+      _storedMedia = json['media'] as String?,
       attachments = _attachments(json['attachments']),
       call = json['call'] as String?,
       callSortKey = json['callSortKey'] as String?,
       detail = json['detail'] as String?,
-      quote = (json['quote'] as List<dynamic>?)?.cast<String>();
+      quote = _displayQuote((json['quote'] as List<dynamic>?)?.cast<String>(), contactLabels, contactAlias);
+
+  static List<String>? _displayQuote(List<String>? quote, Set<String> labels, String? alias) {
+    if (quote == null || quote.isEmpty || alias == null || !labels.contains(quote.first)) return quote;
+    return [alias, ...quote.skip(1)];
+  }
 
   final String? id;
   final bool outgoing, starred, possibleDuplicate, attachmentFormatUnsupported;
   final String? localDateTime, rawTimestamp, timePrecision, memberKey;
-  final String? date, sender, text, time, media, call, callSortKey, detail;
+  final String? date, sourceDate, sender, text, time, call, callSortKey, detail;
+  final String? _storedMedia;
   final List<String>? quote;
   final List<ArchiveAttachment> attachments;
 
+  late final _forwardedBody = whatsAppForwardedBody(text);
+  bool get forwarded => _forwardedBody != null;
+  late final systemNotice = sender == null && call == null ? whatsAppSystemNotice(text) : null;
+  String? get displayText => omittedMedia == null
+      ? systemNotice ?? _forwardedBody ?? text
+      : omittedMedia?.caption;
+
+  late final omittedMedia = whatsAppOmission(_forwardedBody ?? text);
+  String? get media => omittedMedia == null ? _storedMedia : whatsAppOmittedMedia;
   bool get mediaOmittedAtSource => media == whatsAppOmittedMedia;
+  WhatsAppMediaKind get omittedMediaKind => omittedMedia?.kind ?? WhatsAppMediaKind.media;
+  String? get mediaName => mediaOmittedAtSource ? omittedMedia?.name : media;
+  String get mediaTitle => mediaName ?? omittedMediaKind.label;
+  String get entryTitle =>
+      call ?? mediaName ?? displayText ?? (media != null ? mediaTitle : 'Archived entry');
 
   String get unavailableMediaTitle => mediaOmittedAtSource
       ? whatsAppOmittedMedia
       : attachmentFormatUnsupported
       ? 'Unsupported attachment format'
       : 'Media not found';
+
+  String? get callDate => callSortKey?.split('T').first;
 
   bool get dateUncertain => time?.endsWith(' · Date uncertain') == true;
 
@@ -163,7 +229,9 @@ class PreviewEvent {
       date == null &&
       [
         sender,
-        text,
+        displayText,
+        if (forwarded) 'Forwarded',
+        if (media != null) mediaTitle,
         time,
         displayTime,
         media,
@@ -173,15 +241,36 @@ class PreviewEvent {
       ].nonNulls.any((value) => value.toLowerCase().contains(query));
 }
 
+enum ArchiveCallSort { date, name }
+
 List<({PreviewChat chat, int index, PreviewEvent event})> callsInArchives(
-  Iterable<PreviewChat> archives,
-) {
+  Iterable<PreviewChat> archives, {
+  String name = '',
+  ({String start, String end})? dateRange,
+  ArchiveCallSort sort = ArchiveCallSort.date,
+}) {
+  final query = name.trim().toLowerCase();
+
+  bool matchesDate(PreviewEvent event) {
+    if (dateRange == null) return true;
+    final date = event.callDate;
+    return date != null &&
+        date.compareTo(dateRange.start) >= 0 &&
+        date.compareTo(dateRange.end) <= 0;
+  }
+
   final calls = [
     for (final chat in archives)
-      for (final (index, event) in chat.events.indexed)
-        if (event.call != null) (chat: chat, index: index, event: event),
+      if (!chat.locked && chat.name.toLowerCase().contains(query))
+        for (final (index, event) in chat.events.indexed)
+          if (event.call != null && matchesDate(event))
+            (chat: chat, index: index, event: event),
   ];
   calls.sort((a, b) {
+    if (sort == ArchiveCallSort.name) {
+      final names = a.chat.name.toLowerCase().compareTo(b.chat.name.toLowerCase());
+      if (names != 0) return names;
+    }
     final time = (b.event.callSortKey ?? '').compareTo(a.event.callSortKey ?? '');
     if (time != 0) return time;
     final chat = a.chat.id.compareTo(b.chat.id);
@@ -189,4 +278,3 @@ List<({PreviewChat chat, int index, PreviewEvent event})> callsInArchives(
   });
   return calls;
 }
-

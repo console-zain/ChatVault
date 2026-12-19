@@ -74,14 +74,17 @@ internal object ArchiveTransfer {
         destination: File, eventPayload: (String) -> String,
     ) {
         val chats = db.rawQuery(
-            if (selected == null) "SELECT id FROM conversation ORDER BY created_at, id"
+            if (selected == null) "SELECT id FROM conversation WHERE id NOT IN (SELECT conversation_id FROM conversation_lock) ORDER BY created_at, id"
             else "SELECT id FROM conversation WHERE id = ?",
             selected?.let { arrayOf(it) },
         ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
         check(chats.isNotEmpty())
         val mediaFiles = arrayListOf<Pair<UUID, File>>()
         fun manifest(writer: Writer) {
-            writeManifest(db, sources, chats, includeMedia, if (selected == null) groupLinks else null, writer, eventPayload, mediaFiles)
+            val links = if (selected == null) groupLinks.copy(
+                owner = "personal_chat = ? AND group_chat NOT IN (SELECT conversation_id FROM conversation_lock)",
+            ) else null
+            writeManifest(db, sources, chats, includeMedia, links, writer, eventPayload, mediaFiles)
         }
         if (!includeMedia) {
             destination.bufferedWriter().use { manifest(it) }

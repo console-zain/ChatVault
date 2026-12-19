@@ -9,8 +9,8 @@ List<Map<String, dynamic>> whatsappArchiveMessages(
 }) => <Map<String, dynamic>>[
     for (final (index, event) in events.indexed)
       {
-        'side': ownSender != null && event.sender == ownSender ? 'out' : 'in',
-        'sender': ownSender != null && event.sender == ownSender ? 'You' : event.sender,
+        'side': ownSender != null && keys[event.sender] == ownSender ? 'out' : 'in',
+        'sender': ownSender != null && keys[event.sender] == ownSender ? 'You' : event.sender,
         'sourceSender': event.sender,
         'memberKey': keys[event.sender],
         'mergeEventId': matches[index],

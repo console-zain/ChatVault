@@ -2,7 +2,7 @@
 
 This project uses custom instructions, capabilities, and data for ChatVault work.
 
-Develop and verify the app in Microsoft Edge. The first release targets an open-source GitHub repository and static web hosting. Keep archive data local to the browser. Android device and Play Store checks are outside the web release path.
+Develop and verify the web app in Microsoft Edge. Ship the portfolio release first as a static HTTPS web app and publish the source on GitHub under an open-source license. Keep archive data in the browser on a stable, dedicated origin. An Android APK can follow through GitHub Releases. Android device and Play Store checks are outside the web release path.
 
 The six authoritative planning documents are `docs/PRD.md`, `docs/APP_FLOW.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, and `docs/IMPLEMENTATION_PLAN.md`. Older drafts are in `docs/archive/pre-consolidation/` for historical evidence only. Apply the approved ChatVault decisions before generic skill advice.
 

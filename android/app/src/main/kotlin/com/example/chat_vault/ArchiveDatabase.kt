@@ -20,7 +20,7 @@ import java.util.UUID
 
 internal class ArchiveDatabase(context: Context) :
     SQLiteOpenHelper(
-        context, "chatvault.db", null, 4,
+        context, "chatvault.db", null, 5,
         DatabaseErrorHandler { throw SQLiteDatabaseCorruptException("The private archive is corrupt") },
     ) {
 
@@ -121,13 +121,24 @@ internal class ArchiveDatabase(context: Context) :
         createGroupLinks(db)
         createMediaTables(db)
         createLockedIndex(db)
+        createChatLockTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..3 && newVersion == 4)
+        check(oldVersion in 1..4 && newVersion == 5)
         if (oldVersion == 1) createGroupLinks(db)
         if (oldVersion <= 2) createMediaTables(db)
-        createLockedIndex(db)
+        if (oldVersion <= 3) createLockedIndex(db)
+        createChatLockTable(db)
+    }
+
+    private fun createChatLockTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE conversation_lock (
+                conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
+                record TEXT NOT NULL
+            )
+        """.trimIndent())
     }
 
     private fun createLockedIndex(db: SQLiteDatabase) {
@@ -163,7 +174,7 @@ internal class ArchiveDatabase(context: Context) :
         db.execSQL("CREATE INDEX media_occurrences ON event_source_media(source_file_id, media_id)")
     }
 
-    data class MediaFile(val file: File, val name: String, val mimeType: String, val size: Long)
+    data class MediaFile(val file: File, val name: String, val mimeType: String, val size: Long, val chat: String)
 
     fun resolveMedia(id: String): MediaFile? {
         if (!generatedId.matches(id)) return null
@@ -183,9 +194,13 @@ internal class ArchiveDatabase(context: Context) :
             val file = File(sources, "$chat/$source.media/$id")
             val size = it.getLong(4)
             if (!file.isFile || file.length() != size) return@use null
-            MediaFile(file, it.getString(2), it.getString(3), size)
+            MediaFile(file, it.getString(2), it.getString(3), size, chat)
         }
     }
+
+    // External viewers must never receive a locked chat's attachment.
+    fun shareableMedia(id: String): MediaFile? =
+        resolveMedia(id)?.takeIf { chatLockRecord(it.chat) == null }
 
     private fun createGroupLinks(db: SQLiteDatabase) {
         db.execSQL("""
@@ -289,13 +304,67 @@ internal class ArchiveDatabase(context: Context) :
             "SELECT theme_mode FROM app_preferences WHERE id = 1",
             null,
         ).use { it.moveToFirst() && it.getString(0) == "light" }
-        return JSONObject().put("chats", chats).put("light", light).toString()
+        return JSONObject().put("chats", chats).put("light", light).put("legacyLocked", lockedCount()).toString()
     }
 
-    fun openChat(id: String): String = readChat(readableDatabase, id).toString()
+    fun chatLockRecord(id: String): String? = chatLockRecord(readableDatabase, id)
 
-    fun writeBackup(chat: String?, media: Boolean, file: File) {
+    private fun chatLockRecord(db: SQLiteDatabase, id: String): String? =
+        db.rawQuery("SELECT record FROM conversation_lock WHERE conversation_id = ?", arrayOf(id)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
+    fun replaceChatLock(id: String, expected: String?, updated: String?): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (chatLockRecord(db, id) != expected) return false
+            if (updated == null) {
+                db.delete("conversation_lock", "conversation_id = ?", arrayOf(id))
+            } else {
+                val values = ContentValues().apply {
+                    put("conversation_id", id)
+                    put("record", updated)
+                }
+                check(db.replaceOrThrow("conversation_lock", null, values) != -1L)
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun pinChat(id: String, pinned: Boolean) {
+        val values = ContentValues().apply {
+            if (pinned) put("pinned_rank", System.currentTimeMillis()) else putNull("pinned_rank")
+        }
+        check(writableDatabase.update("conversation", values, "id = ?", arrayOf(id)) == 1)
+    }
+
+    fun deleteChat(id: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(db.delete("conversation", "id = ?", arrayOf(id)) == 1)
+            db.execSQL("DELETE FROM import_batch WHERE NOT EXISTS (SELECT 1 FROM source_file WHERE batch_id = import_batch.id)")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        // The startup sweep retries cleanup if the process stops after the commit.
+        runCatching { recoverSources(db) }
+    }
+
+    fun openChat(id: String, access: Boolean = false): String {
         val db = readableDatabase
+        check(access || chatLockRecord(db, id) == null)
+        return readChat(db, id).toString()
+    }
+
+    fun writeBackup(chat: String?, media: Boolean, file: File, access: Boolean = false) {
+        val db = readableDatabase
+        check(chat == null || access || chatLockRecord(db, chat) == null)
         ArchiveTransfer.export(db, sources, chat, media, file) { readLargeEvent(db, it) }
     }
 
@@ -957,6 +1026,8 @@ internal class ArchiveDatabase(context: Context) :
                 .put("summary", summary)
                 .put("picture", if (cursor.isNull(5)) null else Base64.encodeToString(cursor.getBlob(5), Base64.NO_WRAP))
         }
+        val locked = chatLockRecord(db, id) != null
+        chat.put("locked", locked)
         val members = JSONArray()
         val names = JSONObject()
         db.rawQuery(
@@ -1010,7 +1081,11 @@ internal class ArchiveDatabase(context: Context) :
             }
         }
         val events = JSONArray()
-        val eventFilter = if (summary) "AND event.kind = 'call'" else ""
+        val eventFilter = when {
+            summary && locked -> "AND 0"
+            summary -> "AND event.kind = 'call'"
+            else -> ""
+        }
         db.rawQuery(
             """
                 SELECT event.id, CASE WHEN length(CAST(payload AS BLOB)) <= 262144 THEN payload END,

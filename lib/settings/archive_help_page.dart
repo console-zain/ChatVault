@@ -24,10 +24,9 @@ class ArchiveHelp extends StatelessWidget {
             Text('Open it in ChatVault', style: heading),
             const SizedBox(height: 8),
             const Text(
-              'On Android, choose a .txt file, ZIP, or a text export with companion files. '
-              'For the browser preview, extract the .txt file from the ZIP first. '
-              'In Chats, tap +, choose the file, and check the review. '
-              'Select the sender who represents you, then open the chat.',
+              'In Chats, tap + and choose a WhatsApp ZIP, or select a text export '
+              'along with its companion files. Review the conversation, matched '
+              'attachments and any missing or unattached files before saving.',
             ),
             const SizedBox(height: 16),
             Text('What the archive shows', style: heading),
@@ -41,7 +40,7 @@ class ArchiveHelp extends StatelessWidget {
             Text('Move or back up your archive', style: heading),
             const SizedBox(height: 8),
             const Text(
-              'On Android, Export chat is in Chat details. Settings can export '
+              'Export chat is in Chat details. Settings can export '
               'all chats or restore a ChatVault backup. Choose text only or a '
               'media ZIP each time you export.',
             ),
@@ -52,7 +51,7 @@ class ArchiveHelp extends StatelessWidget {
               'On Android, saved chats and source copies stay in private '
               'ChatVault storage. Deleting a ChatVault import leaves the '
               'original export outside the app in place. The browser '
-              'stores its text archive in this browser profile. Clearing site data '
+              'stores its archive and attachments in this browser profile. Clearing site data '
               'removes the browser archive.',
             ),
           ],

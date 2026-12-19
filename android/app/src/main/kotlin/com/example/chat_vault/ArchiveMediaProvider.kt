@@ -5,7 +5,9 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Binder
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.provider.OpenableColumns
 import java.io.FileNotFoundException
 
@@ -16,7 +18,10 @@ class ArchiveMediaProvider : ContentProvider() {
 
     private fun resolve(uri: Uri): ArchiveDatabase.MediaFile? {
         val id = uri.pathSegments.singleOrNull() ?: return null
-        return runCatching { archive.resolveMedia(id) }.getOrNull()
+        return runCatching {
+            if (Binder.getCallingUid() == Process.myUid()) archive.resolveMedia(id)
+            else archive.shareableMedia(id)
+        }.getOrNull()
     }
 
     override fun getType(uri: Uri): String? = resolve(uri)?.mimeType

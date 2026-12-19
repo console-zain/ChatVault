@@ -2,47 +2,30 @@
 
 **Source:** `PRD.md`, `APP_FLOW.md`, `UI_UX_DESIGN_BRIEF.md`, `TRD.md`, `DATA_SCHEMA.md`. This replaces the older six-platform/AI-first task plan. See [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md) for implementation status.
 
-## Web release order
+## Web-first portfolio release
 
-1. **Verified with synthetic data in Edge** — text import, date/sender review, append and merge, import deletion, rename, picture changes, and persistence after reload. The release smoke check passed at narrow and wide widths.
-2. **Pending in Edge** — ZIP/media, portable backup, and encrypted Locked Chats. Validate browser storage and archive size, interruption recovery, accessibility, and media support before release.
-3. **Development source** — [ChatVault on GitHub](https://github.com/console-zain/ChatVault) is the source repository.
-4. **Pending web release** — select a project license, verify the static build on an HTTPS host, and publish the site.
-
-## Existing Android implementation sequence
-
-The Android sequence below documents the existing native work. Android devices, Play internal testing and an AAB are outside the web release path.
-
-Each task should be a small, independently verifiable slice. Keep the app runnable after each slice. A decision or evidence gate is not silently converted into a feature claim.
-
-| Order | Deliverable | Acceptance / verification |
+| Order | Deliverable | Acceptance |
 | --- | --- | --- |
-| 0 | Align six documents and design form | Owner's 2 December design choices are incorporated. Review proposed new bubble/light colors, exact rounded tokens, glass rendering and updated geometric tile in Android mockups. Old notes remain dated reference, not competing requirements. |
-| 1 | Flutter/Android toolchain and skeleton | `flutter doctor` issues understood; Android emulator/device launches a minimal app offline. Pin SDK and packages in lockfile; record build command and available devices. |
-| 2 | Pure Dart normalized model and fixture corpus | Source order, nullable timestamps, participants, calls, replies, media references and provenance round-trip in tests. Use synthetic/redacted fixtures; private originals stay out of source control. |
-| 3 | WhatsApp text parser | Android/iPhone personal and group variants, multiline text, Unicode and system events parsed against expected counts. Ambiguous headers retain raw data. Consistent evidence within one transcript can prefill a reviewable date order. Absent or conflicting evidence leaves dates unresolved. |
-| 4 | Local import setup and review | Select files, stage safely, cancel, report failed files, show detected chats/participants/date coverage before saving. A mixed valid/corrupt batch can confirm only the valid subset. |
-| 5 | SQLite/private file commit and reader slice | Import one text export, open chat list and read messages on correct sides offline. App restart retains data; interrupted commit leaves no half-created chat or abandoned staging. |
-| 6 | Group identity and append imports | Local unique names, changed aliases, correction after import, explicit identity warning and conservative Merge/Don't merge. Synthetic overlap: 45 vs 60 events; real repeats inside one file remain distinct. |
-| **Checkpoint A** | First complete text path | Owner reads an imported **synthetic** personal and group chat on an Android device; event count, order, names and read-only controls match fixtures. |
-| 7 | Media/call evidence | Link only proven references; missing, unsupported and unmatched states are distinct. Inspect an actual consented Android with-media export before claiming full coverage. Calls tab shows only evidenced fields. |
-| 8 | Search, details and local metadata | Name search, in-chat text search, picture/name, Starred, Pin, Groups in Common and file provenance work; no raw source event changes. |
-| 9 | Deletion and storage recovery | Impact preview accurately distinguishes unique vs shared events; confirmed deletion removes app-owned bytes and indexes. Storage-full/cancel/process-death scenarios recover without harming other chats. |
-| 10 | Locked Chats threat model then implementation | Review encryption/key derivation, Android Keystore, device-auth alternative, app password, re-lock and backup leakage. Only then code lock/reset. A mixed locked/unlocked batch reset removes locked content while preserving unlocked content. |
-| **Checkpoint B** | Privacy and loss paths | Owner sees actual impact wording for Delete import and Reset Locked Chats. Tests verify external originals are untouched and no locked content appears in public search/catalog. |
-| 11 | ChatVault export and re-import | Specify exact versioned grammar/escaping; text-only and media ZIP prompts each time; stable IDs and uncertainty round-trip. Export all explicitly excludes locked chats until authenticated and selected. |
-| 12 | Design-system pass on Android | Build dark/light tokens, 4-point spacing, a shared 16-unit corner radius, compact floating navigation and search pills, a bare import plus, medium outline local icons, translucent tinted chat/call bubbles and glass chrome with solid fallbacks. Keep the conversation background plain for the initial functional build. Review group quote style, full-screen import flow and the Locked chats entry in Settings. Verify dates like `17/Nov/2026` and 12-hour clocks like `4:27 PM`. Inspect small/large system text, TalkBack, long/non-Latin names, reduced transparency and composited contrast. |
-| **Later visual pass** | Offline animated background and polish | The retired browser test explored the owner-provided CDN Liquid Metal effect behind glass. Once import/reader behavior works, evaluate that look and implement or license an offline-bundled alternative for Android; never run the remote preview script against private imports. Compare animated and still/reduced-motion modes, visibility, license, battery/GPU cost and scrolling on lower-end devices before choosing the final animation. The static geometric tile is optional. |
-| 13 | Help, privacy and support | WhatsApp export guide, incomplete-history note, no-account/no-upload language, optional donation entry separated from app content. Verify current Google Play rules before enabling the external destination. |
-| 14 | Release hardening and internal test | Large archive/performance, backup exclusion and device transfer, parser safety, migrations, signed AAB and Play internal testing. Publish a precise tested format/media support matrix. Public release requires owner approval after observed install/import/read/export. |
+| 1 | Browser ZIP and attachment import | Review a ZIP or text export with companion attachments. Validate archive limits and paths, disclose failed or unmatched files, and open supported attachments locally. |
+| 2 | Portable browser backups | Export a chat or all eligible chats as text or a media ZIP. Restore with review and verify stable IDs, attachment links, and existing data after failure. |
+| 3 | Release checks | Add an open-source license. Verify the core flows with keyboard, screen reader, text scaling, contrast and reduced motion. Use a representative large synthetic archive to check import, reading, search and backup. |
+| 4 | Publish the portfolio demo | Deploy to Vercel Hobby on a dedicated, stable origin. Retest in Edge and link the live app, public source and a synthetic sample export from the portfolio. The sample enables a walkthrough without anyone sharing a real chat. |
 
-## Native dependencies and checkpoints
+Vercel Hobby is the chosen host for the portfolio release. Serve the prebuilt web app at a dedicated production HTTPS address and keep that address stable because IndexedDB is scoped to the origin. [Vercel Hobby](https://vercel.com/docs/plans/hobby)
 
-- 1 → 2/3 → 4/5 → 6; 5/6 → 7–9; 9 + security review → 10; 5–10 → 11–14.
-- Android with-media sample is required to call media linking verified. A missing sample limits the claimed support; it does not justify guessed linking.
-- Locked Chats cannot ship with only a visual password gate. If the protected-storage review fails, pause that feature and revisit the release promise with the owner.
-- Store/payment rules, target SDK and dependency versions are verified near implementation/release because they change.
-- Later source apps, AI, accounts, and additional native distributions are separate future plans.
+Browser WhatsApp ZIP and companion-file import, attachment viewing and download, and portable backups are implemented. Hosted verification, licensing, accessibility and large-archive checks are open.
+
+## Edge folder import
+
+1. Add **Files / Folder** selection in Edge and validate folder contents locally. Prove a synthetic folder with about 50 exports can proceed even with unrelated text, music and movies, while exact file copies are reported.
+2. Review candidate groups, confirm **Same chat** or **Different chats** when needed, and select one new or existing destination. Verify that only the chosen conversation is committed from a mixed folder.
+3. Confirm **Private** or **Group** for a new chat. Support multiple labels for You, private-contact confirmation, and group nicknames or existing-member mappings. Review attachment matches and message overlap after mapping, then commit the chosen sources together. Verify append, cancellation and failure recovery in Edge.
+
+Folder selection and review are implemented in the web app. The Android adapter uses the existing file import flow.
+
+## Optional Android follow-up
+
+The Android APK can demonstrate native storage and file handling for Android-focused roles. Before publishing it, sign the release APK, verify install and update on a representative device, and smoke-test offline import, reading, a per-chat lock and backup. Check that an upgrade retains access to a synthetic legacy encrypted vault. The existing in-app lock is the security baseline. Google Play is outside scope. [GitHub Releases](https://github.com/console-zain/ChatVault/releases)
 
 ## Design workflow and skill set
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../archive/archive_models.dart';
+import '../import/whatsapp_text_parser.dart' show WhatsAppMediaKind;
 import '../theme/vault_style.dart';
 import 'archive_attachment_viewer.dart';
 import 'archive_links.dart';
@@ -39,7 +40,9 @@ class MessageBubble extends StatelessWidget {
     final small = theme.textTheme.bodySmall?.copyWith(
       color: scheme.onSurfaceVariant,
     );
-    if (event.date case final date?) {
+    final date = event.date;
+    final notice = date == null ? event.systemNotice : formatArchiveDate(date);
+    if (notice != null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -50,7 +53,7 @@ class MessageBubble extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(formatArchiveDate(date), style: small, textAlign: TextAlign.center),
+              child: Text(notice, style: small, textAlign: TextAlign.center),
             ),
           ),
         ),
@@ -100,6 +103,23 @@ class MessageBubble extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                  if (event.forwarded)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.shortcut, size: 16, color: scheme.onSurfaceVariant),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Forwarded',
+                              style: small?.copyWith(fontStyle: FontStyle.italic),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (quote != null)
                     Container(
                       margin: const EdgeInsets.only(top: 4, bottom: 4),
@@ -128,36 +148,49 @@ class MessageBubble extends StatelessWidget {
                     ),
                   if (event.attachments.isNotEmpty)
                     for (final attachment in event.attachments)
-                      if (interactive)
+                      if (isAndroidArchiveVideo(attachment))
+                        if (interactive)
+                          TextButton(
+                            style: ButtonStyle(
+                              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                              overlayColor: WidgetStateProperty.resolveWith(
+                                (states) => states.contains(WidgetState.hovered) &&
+                                        !states.contains(WidgetState.focused) &&
+                                        !states.contains(WidgetState.pressed)
+                                    ? Colors.transparent
+                                    : null,
+                              ),
+                            ),
+                            onPressed: () => viewArchiveAttachment(context, attachment),
+                            child: Semantics(
+                              label: 'Play video',
+                              child: ArchiveVideoThumbnail(attachment: attachment),
+                            ),
+                          )
+                        else
+                          Text('Video', style: small)
+                      else if (interactive)
                         TextButton(
                           onPressed: () => viewArchiveAttachment(context, attachment),
                           child: Text(attachment.name, maxLines: 2, overflow: TextOverflow.ellipsis),
                         )
                       else
                         Text(attachment.name, style: small)
-                  else if (event.media case final media?)
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: scheme.outline),
-                        borderRadius: BorderRadius.circular(vaultCornerRadius),
-                      ),
-                      child: _MessageInset(
-                        icon: Icons.image_not_supported_outlined,
-                        title: event.unavailableMediaTitle,
-                        description: event.mediaOmittedAtSource ? null : media,
-                      ),
-                    ),
+                  else if (event.media != null)
+                    _UnavailableAttachment(event: event),
                   if (call != null)
                     _MessageInset(
                       icon: Icons.call_outlined,
                       title: call,
                       description: event.detail,
                     )
-                  else if (event.media == null && event.text != null)
-                    Text(event.text!),
-                  if (interactive && event.media == null && call == null)
-                    for (final link in linksInArchiveText(event.text))
+                  else if (event.displayText case final message?
+                      when (event.media == null || event.omittedMedia != null) && message.isNotEmpty) ...[
+                    if (event.media != null) const SizedBox(height: 8),
+                    Text(message),
+                  ],
+                  if (interactive && (event.media == null || event.omittedMedia?.caption != null) && call == null)
+                    for (final link in linksInArchiveText(event.displayText))
                       TextButton(
                         onPressed: () async {
                           try {
@@ -190,14 +223,56 @@ class MessageBubble extends StatelessWidget {
   }
 }
 
+class _UnavailableAttachment extends StatelessWidget {
+  const _UnavailableAttachment({required this.event});
+
+  final PreviewEvent event;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final pdf = event.mediaName?.toLowerCase().endsWith('.pdf') == true;
+    final icon = pdf
+        ? Icons.picture_as_pdf_rounded
+        : switch (event.omittedMediaKind) {
+            WhatsAppMediaKind.image => Icons.image_not_supported_outlined,
+            WhatsAppMediaKind.document => Icons.description_outlined,
+            WhatsAppMediaKind.audio => Icons.headphones_outlined,
+            WhatsAppMediaKind.video => Icons.videocam_off_outlined,
+            WhatsAppMediaKind.sticker => Icons.emoji_emotions_outlined,
+            WhatsAppMediaKind.media => Icons.attachment,
+          };
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(vaultCornerRadius),
+      ),
+      child: _MessageInset(
+        icon: icon,
+        iconColor: pdf ? scheme.error : scheme.onSurfaceVariant,
+        iconSize: 24,
+        title: event.mediaTitle,
+        description: event.mediaOmittedAtSource
+            ? 'Not included in export'
+            : event.unavailableMediaTitle,
+      ),
+    );
+  }
+}
+
 class _MessageInset extends StatelessWidget {
   const _MessageInset({
     required this.icon,
     required this.title,
     this.description,
+    this.iconColor,
+    this.iconSize = 20,
   });
 
   final IconData icon;
+  final Color? iconColor;
+  final double iconSize;
   final String title;
   final String? description;
 
@@ -206,7 +281,7 @@ class _MessageInset extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 20),
+        Icon(icon, size: iconSize, color: iconColor),
         const SizedBox(width: 8),
         Flexible(
           child: Column(

@@ -6,9 +6,246 @@ Add a dated entry for every project change, including one-line edits. Record eac
 
 ## Current state
 
-Microsoft Edge is the primary target. The web app imports local UTF-8 WhatsApp text files up to 2 MiB per file, saves its archive and theme in IndexedDB, appends text with reviewable merge, deletes imports by source, and supports local chat name and picture edits. Edge Locked Chats, ZIP/media import, and portable backups remain pending. Release distribution targets open source on GitHub and static HTTPS hosting. The Android adapter has a private SQLite archive, batch review, append/merge, provenance-aware deletion, persistent metadata, confirmed Groups in Common, attachment storage and viewing, Local data, and portable text or media ZIP backups. Both surfaces show exact timestamped `[Call]` markers and in-chat search. The ordinary Android reader opens saved attachments through a viewer chosen by the user.
+Microsoft Edge remains the browser development and verification target. The web app imports local WhatsApp text, ZIPs, companion files and folders, saves its archive and theme in IndexedDB, appends text with reviewable merge, deletes imports by source, and supports local chat name and picture edits. The portfolio release is web first. Licensing, accessibility and large-archive checks, and static HTTPS deployment remain pending. GitHub hosts the development source. A signed Android APK is an optional follow-up. The Android adapter has a private SQLite archive, batch review, append/merge, provenance-aware deletion, persistent metadata, confirmed Groups in Common, attachment storage and viewing, Local data, and portable text or media ZIP backups. Both surfaces show exact timestamped `[Call]` markers and in-chat search. The Android reader shows thumbnails for saved video attachments and plays those files locally inside ChatVault. Other Android attachments keep the existing viewer flow.
 
-The debug APK is regenerated at `build/app/outputs/flutter-apk/app-debug.apk` by the next Android debug build. Android Locked chats is accessible from Settings with password setup and unlock, a protected list and reader, relock, and reset. Chat details can move an ordinary chat into encrypted storage. Pending native work includes Keystore-backed unlock and an in-app protected attachment viewer. Verified reply relationships and full Edge release verification remain open. The compact redesign and date-order review were previously verified on BlueStacks API 28 with a synthetic import, Calls and cold-start persistence.
+New locks use local per-chat passwords, with three failed attempts per calendar day. Chat details removes a lock after a fresh check of that chat’s password. The Android adapter still preserves read-only access to earlier encrypted vaults when present. Android device verification and signed APK distribution remain open for that follow-up.
+
+## 2026-12-19 - Clarify the folder import destination
+
+- Updated `lib/import/whatsapp_folder_review.dart` to separate the selected-export count, destination field, and Continue action. Added help for creating a separate chat or adding exports to an existing one.
+- Updated `tool/check_edge_folder_import.cjs` and this log. The Edge folder import check passed at 514 and 360 CSS px, including adding exports to an existing chat. Inspected the destination footer capture at 514 CSS px. The capture run later hit a disk-space error, and both complete checks passed with captures disabled. The web release build and `git diff --check` passed. Targeted Flutter analysis reported only the existing Material import deprecation.
+
+## 2026-12-19 - Separate participant questions and group the import review
+
+- Updated `lib/import/whatsapp_folder_review.dart` to separate Chat details, Who is You?, Private contact or Group members, and Message matching. The final review shows Destination, Exports, Messages, and Attachments separately with aligned counts and expandable file details.
+- Updated `tool/check_edge_folder_import.cjs`, `docs/UI_UX_DESIGN_BRIEF.md`, and this log. The Edge folder check passed at 514 and 360 CSS px. It confirmed that the private-contact checkbox enables Review, that an expanded missing attachment is exposed separately from its toggle, and that Save stays visible at a 690 px viewport height. Inspected settled screenshots of both screens at 514 px. The release web build and `git diff --check` passed. Targeted Flutter analysis reported only the existing Material import deprecation.
+
+## 2026-12-19 - Simplify the import picker and conversation review
+
+- Updated `lib/import/whatsapp_import_page.dart` with side-by-side Files and Folder tiles and a separate full-width picker action. Updated `lib/import/whatsapp_folder_review.dart` to keep the chat decision above the scrolling cards and the destination and Continue action below them. Different chats mode selects a conversation directly on its card.
+- Updated `tool/check_edge_folder_import.cjs`, `docs/UI_UX_DESIGN_BRIEF.md`, and this log. The Edge folder flow passed at 425 and 360 CSS px. The check scrolled through an expanded 50-export list while both decisions and Continue stayed visible, then switched to Different chats and verified that both conversation summaries were available. It also exercised sender mapping, the final save, and appending to an existing chat. Reviewed settled 425 px screenshots. The release web build and `git diff --check` passed. Targeted Flutter analysis reported the existing Material import deprecations. Android device testing remains open.
+
+## 2026-12-18 - Implement Edge folder import
+
+- Created `lib/import/whatsapp_folder_sources.dart` and `lib/import/whatsapp_folder_review.dart`. Updated `lib/import/whatsapp_import_page.dart`, `lib/import/whatsapp_archive_messages.dart`, `lib/platform/archive_file_picker.dart`, `lib/platform/archive_file_picker_web.dart`, `lib/archive/browser_archive.dart`, `lib/archive/archive_store.dart`, and `lib/app/vault_home.dart` for local folder selection, conversation review, sender aliases, and a single transactional browser save.
+- Created `tool/check_whatsapp_folder.dart` and `tool/check_edge_folder_import.cjs`. Updated `tool/check_edge_archive.cjs` to run the folder fixture when requested. Updated `README.md`, `docs/PRD.md`, `docs/APP_FLOW.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/IMPLEMENTATION_PLAN.md`, and this log with implementation status.
+- Updated `lib/app/chat_vault_app.dart` and `lib/theme/vault_style.dart`. Created `lib/platform/browser_emoji_font.dart` and `lib/platform/browser_emoji_font_web.dart`. Added `web/NotoColorEmoji.ttf` and `web/NotoColorEmoji-OFL.txt` from the pinned [Noto Emoji v2.051 release](https://github.com/googlefonts/noto-emoji/releases/tag/v2.051) so the tested emoji sender labels can render with a font served from the app origin.
+- The domain assertions and initial web build passed. The mixed-folder scenario selected one chat from 50 related exports and one different export, mapped renamed senders and an emoji self alias, skipped an exact copy and unrelated files, attached a referenced PDF, and appended to the existing chat. The final release web build, folder check, archive smoke check, 24,000-message Edge release audit, and `git diff --check` passed. Flutter analysis reported only Material import deprecation notices. Inspected the folder review in Edge at 425 px and verified no external requests in the folder fixture. The build and screenshot were generated in ignored `build/web/` and the system temporary directory, respectively. Android folder selection is outside this web implementation. Exact cross-import file detection is available when the earlier import has a stored digest.
+
+## 2026-12-18 - Folder import requirements
+
+- Updated `docs/PRD.md`, `docs/APP_FLOW.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/IMPLEMENTATION_PLAN.md`, and this log. The approved flow defaults to Files, analyzes selected folders locally, asks whether suggested conversations are the same or different, and imports the selected sources into one new or existing chat per confirmation.
+- Documented multi-label You selection, private contact confirmation, group nickname mappings, exact-copy detection, conservative message overlap, and review of skipped or ambiguous files. Preserved the original source labels and the existing merge choice in the plan.
+- Reviewed the six planning documents for consistency and ran `git diff --check` on the documentation. This entry records planning only. Folder import implementation and Edge verification remain pending.
+
+## 2026-12-18 - Export accessibility follow-up
+
+- Reproduced the six axe `region` findings and the “Back Back” name with the existing Edge release audit. Updated `lib/settings/archive_backup_page.dart` to expose the backup route as a main landmark, provide one accessible Back label, announce backup feedback, and retain focus on the export action while blocking a second export in progress. Updated `lib/chats/chat_reader.dart` to disable unnecessary autofill on chat search so Edge does not expose a dormant search textbox outside the export landmark. Updated `tool/check_edge_release.cjs`, `tool/check_edge_archive.cjs`, `README.md`, and this log. The release audit now requires axe and checks export and Settings focus order, focus after download and Back, and export status. The archive smoke check locates restore errors in the main landmark so it does not match the live announcement as a second copy.
+- The Edge release audit passed with zero axe violations. At 320 CSS px, Tab visited Back, Text only, and Include media in ZIP in that order, and Shift+Tab reversed it. Focus stayed on Text only after download and returned to Export chat after keyboard Back. The Settings traversal reached the theme switch, import date order, export, restore, help, and the three navigation tabs. The release web build, Edge archive smoke check, and `git diff --check` passed. Targeted Flutter analysis passed with existing Material import deprecation notices. One earlier smoke run timed out in the Calls name filter. The final clean run passed that step.
+- Live Edge at 200% page zoom showed the full heading, wrapping instructions, and both export controls. Windows Narrator Speech Recap confirmed the main landmark, heading, single Back name, export button names, and ZIP download announcement. Live screen-reader coverage used Narrator in Edge.
+
+## 2026-12-18 - Media and Calls pages in Chat details
+
+- Updated `lib/chats/chat_details_page.dart` and `lib/chats/chat_detail_entries.dart` with two chat-scoped destinations. All media contains saved attachments, unavailable references, and unattached files. Chat calls shows the active chat's archived call records, including from an unlocked protected chat. Attachment viewing and jumps to the original reader entries use the existing behavior.
+- Updated `lib/import/whatsapp_import_summary.dart`, `docs/APP_FLOW.md`, `tool/check_edge_archive.cjs`, and this log. The Edge check covers omitted media, the jump back to the reader, calls in an unlocked chat, an empty call list in another chat, and unattached file downloads.
+- Flutter analysis passed with the three existing Material import deprecation notices. The release web build, Edge archive smoke checks at 425 and 486 px, and `git diff --check` passed. Inspected settled dark-mode captures of both pages at 486 px. Build output and screenshots were generated in ignored `build/web/` and the system temporary directory, respectively. Android device verification remains open.
+
+## 2026-12-18 - Graphify refresh blocked by Python runtime
+
+- Attempted `graphify update .` with the existing `.graphifyignore` allowlist. The installed Python 3.13 Store launcher could not start in this sandbox. Running its installed Graphify package through Python 3.14 reached extraction but failed with `No module named 'tree_sitter._binding'` because the available native binding targets Python 3.13. A workspace-local Python 3.13 installation failed because the package host could not be resolved.
+- Modified only `docs/DEVELOPMENT_LOG.md` for this entry. The existing `graphify-out/graph.json`, `graphify-out/graph.html`, and `graphify-out/GRAPH_REPORT.md` remain at 1,262 nodes, 1,891 edges and 61 communities; they do not yet include the new `shareableMedia` and `revokeSharedMedia` code. Once the Python 3.13 Graphify launcher is usable, run `graphify update .`, verify those symbols, and update the report's project map if needed.
+
+## 2026-12-18 - Android attachment lock access
+
+- Modified `android/app/src/main/kotlin/com/example/chat_vault/ArchiveDatabase.kt` to expose a media lookup that rejects attachments belonging to chats with an active lock. Modified `ArchiveMediaProvider.kt` to apply that lookup to external readers for type, metadata and file access while retaining same-app video playback.
+- Modified `android/app/src/main/kotlin/com/example/chat_vault/MainActivity.kt` to refuse external attachment sharing from a locked chat and revoke previously granted archive-media URIs when a new lock is committed. Modified `lib/chats/archive_attachment_viewer.dart` to explain why locked-chat files cannot open in another app. Android videos continue playing inside ChatVault.
+- Modified `android/app/src/androidTest/kotlin/com/example/chat_vault/ArchiveVaultInstrumentation.kt` to check that media becomes unshareable after locking and shareable again after removing the lock. Modified this log. `git diff --check` passed. The instrumentation and Android build were not run in this session; they remain the next verification step on a build-capable Android toolchain/device. A file descriptor already opened by another app before locking cannot be withdrawn; the app-level lock does not encrypt source media.
+
+## 2026-12-18 - Clarify browser catalog projection
+
+- Modified `lib/archive/browser_archive.dart` to collect call entries in a named list before building the catalog summary. The locked-chat guard and sender-name mapping remain explicit, and the projection still skips ordinary message objects.
+- Modified this log. Archive projection and browser backup assertions passed with `dart --enable-asserts` using the local package configuration; `git diff --check` passed. The Edge build limitation recorded below remains, so rendered behavior has not been rechecked in this session.
+
+## 2026-12-18 - Browser catalog projection performance
+
+- Modified `lib/archive/browser_archive.dart` so browser catalog loading projects call entries directly and skips constructing message objects for the rest of each chat. Opening a chat still constructs its full reader projection. Call navigation resolves the stable event ID in the opened reader.
+- Modified this log. A local synthetic 24,000-message probe measured ten catalog loads at 266 ms with the original projection and 12 ms with the narrower projection. The archive projection and browser backup assertions passed, as did a disposable catalog equivalence check for call IDs, sender names, imports and locked-chat exclusion. The web build and Edge audit are blocked because this session cannot write the Flutter SDK lockfile outside the workspace. The browser's whole-snapshot IndexedDB storage remains a scaling limit.
+- Tried reusing a secure random generator for ID creation. A 24,000-ID probe measured 48 ms with separate generators and 45 ms with one; the difference was too small to justify the change, so it was reverted. Temporary probes under `.tmp/` were removed after measurement.
+
+## 2026-12-18 — Graphify refresh
+
+- Ran `graphify update .` with the existing allowlist. Regenerated `graphify-out/graph.json`, `graphify-out/graph.html`, and `graphify-out/GRAPH_REPORT.md`, along with the extraction cache and a dated graph backup. Restored the report's project map and added the Android video player to it. Updated this log.
+- The graph has 1,262 nodes, 1,891 edges, and 61 communities. Graphify lookups confirmed `ArchiveVideoActivity` and `archiveEntryDisplayTitle`. The incremental refresh reused existing documentation concepts, skipped the Android manifest, and repaired 61 metadata fields. App tests were outside this graph refresh.
+
+## 2026-12-17 — Android video preview labels and hover
+
+- Updated `lib/chats/archive_attachment_viewer.dart`, `lib/chats/message_bubble.dart`, `lib/chats/chat_detail_entries.dart`, `lib/chats/chat_reader.dart`, `android/app/src/main/kotlin/com/example/chat_vault/ArchiveVideoActivity.kt`, `android/app/src/main/kotlin/com/example/chat_vault/MainActivity.kt`, and this log. Saved Android videos use a thumbnail or a generic action label in the reader and attachment lists. Search and starred entries use a generic video title, and the player no longer receives a displayed filename. Pointer hover changes the play icon color instantly. Playback still uses the original private attachment ID.
+- The offline arm64 debug build, Flutter analysis with existing Material deprecation notices, and `git diff --check` passed. Installed the update on the Samsung SM-E055F. A synthetic H.264 MP4 showed a filename-free thumbnail and played in a filename-free player. The Android UI hierarchy exposed the thumbnail button as Play video. Removed the synthetic chat and its temporary files. A physical pointer hover and the browser version were outside the device check.
+
+## 2026-12-17 — Android video thumbnails and playback
+
+- Created `android/app/src/main/kotlin/com/example/chat_vault/ArchiveVideoActivity.kt` and updated `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/kotlin/com/example/chat_vault/MainActivity.kt`, and `android/app/src/main/kotlin/com/example/chat_vault/ArchiveDatabase.kt`. The private player uses an archive URI and Android’s built-in playback controls. The bridge validates the attachment and chat access before playback or thumbnail extraction.
+- Updated `lib/archive/archive_store.dart`, `lib/chats/archive_attachment_viewer.dart`, `lib/chats/chat_detail_entries.dart`, `lib/chats/message_bubble.dart`, and this log. Android message and attachment list rows show a local video thumbnail with a play affordance. The app shows a placeholder if Android cannot extract a frame.
+- The offline arm64 debug build passed and was installed with `adb install -r`. On the Samsung SM-E055F, imported a synthetic ZIP, verified its matched H.264 MP4 showed a real thumbnail, watched playback in ChatVault, and used Close to return to the chat. Removed the synthetic chat and temporary ZIP, text, and clip. `flutter analyze --no-pub --no-fatal-infos` passed with 20 Flutter Material import deprecation notices. Other codecs, protected-chat playback, and browser regression checks remain unverified in this pass.
+
+## 2026-12-17 — Samsung debug launch
+
+- Flutter detected the connected Samsung SM-E055F. The online debug build retried a slow download of the Kotlin 2.3.20 compiler. Reused the existing isolated Gradle cache and local Maven init script with `:app:assembleDebug --offline -Ptarget-platform=android-arm64`. The build passed in 2 minutes 24 seconds and generated `build/app/outputs/flutter-apk/app-debug.apk`.
+- Installed the APK with `adb install -r` and launched ChatVault. Android reported a successful cold start. Verified that Chats, the import action, and Settings were visible and that ChatVault remained in the foreground. Device feature and instrumentation checks remain open.
+
+## 2026-12-17 — Graphify refresh
+
+- Ran `graphify update .` with the existing allowlist. Regenerated `graphify-out/graph.json`, `graphify-out/graph.html`, `graphify-out/GRAPH_REPORT.md`, and the local extraction cache and backup metadata. Restored the report’s project map and recorded the refresh here.
+- The graph has 1,232 nodes, 1,839 edges and 62 communities. Lookups located ZIP import, browser backups, in-app video, the Edge release audit and the light-mode search style. Graphify carried forward existing documentation concepts, skipped the Android manifest and repaired 182 metadata fields. App tests were skipped for this graph refresh.
+
+## 2026-12-16 — Light-mode control contrast
+
+- Updated `lib/theme/vault_style.dart` and `lib/app/vault_home.dart`. Added a visible light search-field outline, used the deep-green primary color for selected navigation, and increased the light glass tint over changing backgrounds.
+- Updated `tool/check_edge_release.cjs` with rendered light-tab contrast and a search-outline contrast check. The release web build, narrow Edge release audit, and `git diff --check` passed. The selected tab measured 7.40:1 against its neighboring surface and its label measured 7.83:1. The search outline palette measured 4.02:1 against the page background. Wide layout and Android device checks were outside this verification.
+
+## 2026-12-16 — Edge accessibility and large-archive audit
+
+- Created `tool/check_edge_release.cjs` and updated `tool/check_edge_archive.cjs` to run it with `CHATVAULT_EDGE_RELEASE_AUDIT=1`. The audit builds its 24,000-message WhatsApp fixture in memory and exercises the real Edge importer, reader, search and backup on a fresh browser profile. It also checks keyboard activation, Edge accessibility names, narrow reflow, theme contrast and the reduced-motion preference.
+- Updated `lib/chats/chat_reader.dart` to focus the newly opened search field after the frame and remove its duplicate semantics label. The Edge audit exposed both issues while opening search by keyboard.
+- The release web build, Edge audit and `git diff --check` passed. The final run checked a 1,980,867-byte synthetic export with 24,000 messages. Review took 999 ms, save and open 5,595 ms, the scroll sample 124 ms, a search for the last message 178 ms, and a text backup 1,545 ms. The 11,809,388-byte backup contained all 24,000 unique message IDs.
+- Edge exposed accessible names for the reader controls and the tested actions accepted keyboard activation. The export layout fit 320 CSS px at 2× device scaling. Sampled dark and light headers measured 15.78:1 and 13.29:1. The flow ran with reduced motion emulated. Axe flagged six export nodes outside landmarks, and Edge exposed a duplicate Back label in the narrow export view. The automated Tab probe did not establish the full focus order. Live screen-reader, actual browser zoom, and visual motion comparisons remain open.
+
+## 2026-12-16 — Edge video playback and sender choice
+
+- Created `lib/chats/archive_video.dart` and `lib/chats/archive_video_web.dart`. Updated `lib/chats/archive_attachment_viewer.dart` with an in-app video dialog that reads saved bytes, uses a temporary local browser URL, and keeps a download action for unsupported codecs.
+- Updated `lib/import/whatsapp_import_page.dart` with a sender card for exports without an unambiguous You label. The source label can be an emoji. Checked the provided export locally and kept its contents out of fixtures and the repository.
+- Updated `README.md`, `docs/PRD.md`, `docs/APP_FLOW.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `tool/check_edge_archive.cjs` and this log. Flutter analysis, the release web build, the Edge smoke check at 490 px, and `git diff --check` passed. Edge verified that an explicit You label skips the picker, an emoji selected in a synthetic dotted-date export saves as the outgoing sender, and a local WebM plays in the dialog and detaches on close. Other codecs and Android device behavior were outside the playback check.
+
+## 2026-12-16 — Browser WhatsApp ZIP and attachments
+
+- Created `lib/import/browser_whatsapp_files.dart`. Updated `lib/platform/archive_file_picker_web.dart`, `lib/import/whatsapp_import_candidate.dart`, `lib/import/whatsapp_import_page.dart`, `lib/import/whatsapp_import_summary.dart`, `lib/app/vault_home.dart`, and `lib/settings/archive_help_page.dart` to validate stored and deflated ZIP entries and review matched, missing, unattached and skipped files. Browser staging is in memory.
+- Updated `lib/archive/browser_archive.dart`, `lib/archive/archive_store.dart`, `lib/archive/browser_backup.dart`, and `lib/chats/archive_attachment_viewer.dart` to commit attachment bytes, links and source ownership together, preserve shared files on deletion, preview local images and download other supported attachments.
+- Updated `tool/check_edge_archive.cjs`, `tool/check_browser_backup.dart`, `README.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/IMPLEMENTATION_PLAN.md` and this log. Browser import accepts ZIPs up to 32 MiB, with a 64 MiB batch budget. Multiple conversations are reviewed and confirmed individually. The Dart archive assertions, Flutter analysis, release web build, Edge smoke check at 490 px, and `git diff --check` passed. Edge verified deflated ZIPs, loose companion review, an image preview, linked and unattached file downloads, and unchanged browser data after damaged and canceled imports. Android devices and real-world export samples remain unverified.
+
+## 2026-12-16 — Export backup spacing
+
+- Updated `lib/settings/archive_backup_page.dart` with 24-unit page insets and separation before the export actions, 48-unit minimum button heights, and a 12-unit gap between buttons. Added spacing before the conditional lock note.
+- Updated `tool/check_edge_archive.cjs` to check the rendered button sizes and separation. The release web build, Edge smoke check at 490 px, and `git diff --check` passed. Edge confirmed both export buttons were at least 48 px high with a gap of at least 12 px after setting standard density on those controls. Android device verification remains open.
+
+## 2026-12-16 — Portable browser backup and restore
+
+- Created `lib/archive/browser_backup.dart`. Updated `lib/archive/browser_archive.dart`, `lib/archive/archive_store.dart`, both `lib/platform/archive_file_picker*.dart` files, `lib/settings/archive_backup_page.dart`, `lib/settings/settings_tab.dart`, `lib/chats/chat_details_page.dart`, and `lib/chats/archive_attachment_viewer.dart`. Added local web backup download, reviewed restore, stable backup IDs, attachment download, and a single IndexedDB commit. Standard bulk export skips locked chats and all exported files omit lock records.
+- Updated `pubspec.yaml` and `pubspec.lock` for the ZIP codec. Updated `tool/check_edge_archive.cjs`, `README.md`, `docs/TRD.md`, `docs/IMPLEMENTATION_PLAN.md`, and this log. The browser format accepts browser backups up to 64 MiB with stored ZIP entries. Android-format interoperability and direct WhatsApp ZIP and media import are outside this change.
+- Created `tool/check_browser_backup.dart` to verify text and media restore and the deletion of attachment bytes when their final linked message is removed. The Dart assertions, Flutter analysis, and release web build passed. Edge verified single and bulk export, exclusion of locked chats from bulk export, stable message IDs, matching attachment bytes, duplicate review, and unchanged IndexedDB data after a damaged ZIP was rejected. `git diff --check` passed. Next, implement direct browser import of WhatsApp ZIPs and companion attachments.
+
+## 2026-12-15 — Web-first portfolio release plan
+
+- Updated `AGENTS.md`, `README.md`, `docs/PRD.md`, `docs/APP_FLOW.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/IMPLEMENTATION_PLAN.md`, and this log. Set the release order and documented the portfolio link, synthetic sample, browser ZIP and attachments, portable backups, license, accessibility and large-archive gates. Kept current local password protections and basic data-preservation checks for an optional Android release.
+- Compared the official Vercel Hobby and GitHub Pages documentation. Recorded Vercel Hobby as the recommended candidate and GitHub Pages as an alternative with a dedicated origin. The production address and license choice are still open.
+- The owner approved the web-first release on Vercel Hobby. Updated `README.md` and `docs/IMPLEMENTATION_PLAN.md` to record the decision. The production address will be set at deployment after the web release requirements are met.
+- Reviewed the updated documents for release-scope consistency and ran `git diff --check`, which passed. Next, implement browser ZIP and attachment import and portable backups, then complete the release checks before publishing.
+
+## 2026-12-15 — Documentation and Graphify refresh
+
+- Updated `README.md`, `docs/PRD.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/IMPLEMENTATION_PLAN.md`, and this log. Aligned the public walkthrough, reader expectations, storage notes, and verification status with captions, system notices, date navigation, aliases, and Undo.
+- Ran `graphify update .` with the existing project allowlist. Regenerated `graphify-out/graph.json`, `graphify-out/graph.html`, `graphify-out/GRAPH_REPORT.md`, and Graphify’s local cache and backup metadata. Restored the report’s project map. The graph contains 1,089 nodes, 1,670 edges, and 53 communities. Queries located the caption projection, system notice, date jump, personal contact alias, and Undo code. The `whatsAppOmission` helper is linked from the report’s project map. `git diff --check` passed.
+- Carried forward existing documentation concepts. Graphify skipped the Android manifest, partially extracted the Android instrumentation source, and repaired 157 graph metadata fields. App tests were skipped for this documentation and graph refresh.
+
+## 2026-12-15 — Attachment captions and WhatsApp notices
+
+- Updated `lib/import/whatsapp_text_parser.dart`, `lib/archive/archive_models.dart`, `lib/chats/message_bubble.dart`, and `lib/chats/chat_detail_entries.dart`. Recognize multiline captions on omitted attachments and center explicit senderless WhatsApp notices. Keep the raw source body, support previously saved imports, and omit the message-history action from notice text.
+- Updated `docs/APP_FLOW.md`, `tool/check_media_evidence.dart`, `tool/check_edge_archive.cjs`, and this log. Checked the supplied export locally and used synthetic fixtures for verification. Media, call, and merge assertions, the offline release web build, Edge smoke checks at 400 and 1,200 px, and `git diff --check` passed. Analysis reported the existing 19 Material import deprecations. Android device verification remains pending.
+
+## 2026-12-14 — Seven-second delete undo
+
+- Created `lib/chats/archive_delete_undo.dart` for the seven-second Undo notification. Updated `lib/app/vault_home.dart` and `lib/chats/chat_details_page.dart` for chat and import deletion, picture removal, and group-link removal. Keep the underlying data until the notification times out. Hide pending chats and imports in the UI and restore them immediately on Undo.
+- Updated `docs/APP_FLOW.md`, `tool/check_edge_archive.cjs`, and this log. Edge checks cover picture Undo and both Undo and expiry for chats and imports. The offline release web build, 400 and 1,200 px Edge smoke checks, and `git diff --check` passed. Flutter analysis reported only Material import deprecations. Group-link removal and Android device behavior remain unverified.
+
+## 2026-12-14 — Personal-chat contact aliases
+
+- Updated `lib/archive/archive_models.dart`, `lib/chats/chat_details_page.dart` and `lib/import/whatsapp_import_page.dart`. The local title is also the display alias for the sole identified contact in a personal chat, including earlier imports. Sender labels, quoted names, search and participant display use the alias. Group names, identity mappings and raw source labels stay intact.
+- Updated `docs/APP_FLOW.md`, `tool/check_archive_projection.dart`, `tool/check_edge_archive.cjs`, and this log. Added coverage for imported aliases, rename and reload, group and unidentified-sender behavior, and preserved source identity. The archive projection and merge assertions, offline release web build, Edge smoke checks at 400 and 1,200 px, and `git diff --check` passed. Flutter analysis reported the existing 18 Material deprecation notices. Android device verification remains pending.
+
+## 2026-12-14 — Reader date navigation
+
+- Updated `lib/chats/chat_reader.dart` and `lib/archive/archive_models.dart`. Added a calendar beside Search messages that goes to the first entry for the chosen day. A compact floating pill follows the first visible date across both lazy list sections without intercepting input. The reader retains the archive’s existing order.
+- Updated `docs/APP_FLOW.md`, `docs/PRD.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `tool/check_archive_projection.dart`, `tool/check_edge_archive.cjs`, and this log. The checks cover the date index, choosing a day, and the floating date changing on scroll. The archive projection assertions, offline release web build, Edge smoke checks at 400 and 1,200 px, screenshot inspection, and `git diff --check` passed. Flutter analysis reported the existing 18 Material deprecation notices. Android device verification remains pending.
+
+## 2026-12-14 — Import screen hierarchy
+
+- Updated `lib/import/whatsapp_import_page.dart` and `lib/import/whatsapp_import_summary.dart`. Centered the import form at wide widths, gave file selection a dedicated panel, grouped the reviewed file and its counts, moved notes into a separate card, and grouped append controls. Kept the existing import decisions, checks, and save flow.
+- Updated `docs/UI_UX_DESIGN_BRIEF.md`, `tool/check_edge_archive.cjs`, and this log. The Edge check exercises file selection, review with import notes, and append. The offline release web build, Edge smoke checks at 360, 490, and 1,200 px, and `git diff --check` passed. Inspected the rendered selection, review and append states. Flutter analysis reported the existing 18 Material deprecation notices. Android device verification remains pending.
+
+## 2026-12-14 — Floating navigation hover insets
+
+- Updated `lib/app/vault_home.dart` to use the same inset pill for the selected fill and the hover, focus, and press effects. Each tab retains its 48-unit tap target.
+- Updated `tool/check_edge_archive.cjs` and this log. The Edge capture shows hover on Calls alongside the selected Settings pill. The offline release web build, 360 px Edge smoke check, visual inspection and `git diff --check` passed. Android device verification remains pending.
+
+## 2026-12-14 — Floating navigation spacing
+
+- Updated `lib/app/vault_home.dart` so the selected pill has a 4-unit inset wherever it meets the edge of the bar. Reduced the visible pill height from 48 to 40 units while keeping each tab’s tap target at least 48 units tall.
+- Updated `tool/check_edge_archive.cjs` and this log. The narrow Edge capture selects Settings to match the supplied example and checks all three tap target heights. The offline release web build, 360 px Edge smoke check and `git diff --check` passed. Android device verification remains pending.
+
+## 2026-12-14 — Forwarded messages and omitted attachments
+
+- Updated `lib/import/whatsapp_text_parser.dart` and `lib/archive/archive_models.dart` to recognize English forwarding and typed omission markers. The reader derives the display from the archived body for older imports too. Raw message text and merge identity stay intact. An omitted filename is display evidence, with no file to match or open.
+- Updated `lib/chats/message_bubble.dart`, `lib/chats/chat_detail_entries.dart`, and `lib/chats/chat_reader.dart`. Forwarded entries show an italic arrow label. Unavailable attachments show icons, names when present, and an availability status. Chat details and search use the readable attachment names.
+- Updated `docs/APP_FLOW.md`, `docs/PRD.md`, `docs/UI_UX_DESIGN_BRIEF.md`, and this log. Extended `tool/check_media_evidence.dart` and `tool/check_edge_archive.cjs` with synthetic markers for parsing, earlier imports, and reader presentation. Inspected the supplied export locally to confirm the marker forms.
+- The media-evidence assertions, offline release web build, Edge smoke checks at 360 and 1,200 px, and `git diff --check` passed. Inspected rendered PDF, image and forwarded text bubbles at both widths. Flutter analysis reported the existing 18 Material deprecation notices. Localized markers and Android device rendering were outside this check.
+
+## 2026-12-14 — Reader hover and per-chat lock removal
+
+- Updated `lib/chats/chat_reader.dart` so the avatar and chat name highlight the full rectangular title row. Updated `lib/chats/chat_details_page.dart`, `lib/chats/chat_password_dialog.dart`, and `lib/app/vault_home.dart` to offer **Remove lock** from Chat details. Removal asks again for that chat’s password and uses its existing daily attempts.
+- Updated `lib/archive/archive_store.dart`, `lib/archive/browser_archive.dart`, `android/app/src/main/kotlin/com/example/chat_vault/ArchiveDatabase.kt`, and `android/app/src/main/kotlin/com/example/chat_vault/MainActivity.kt`. Replace the verified lock record with no record in one local transaction. Preserve the chat’s messages and metadata, and refresh the reader, Chats and Calls after removal.
+- Updated `README.md`, `docs/APP_FLOW.md`, `docs/DATA_SCHEMA.md`, `docs/PRD.md`, `docs/TRD.md`, `docs/UI_UX_DESIGN_BRIEF.md`, and this log. Extended `tool/check_edge_archive.cjs` for a wrong password, cancellation, successful removal and reopening after reload. Extended `android/app/src/androidTest/kotlin/com/example/chat_vault/ArchiveVaultInstrumentation.kt` for a stale record, successful deletion of the lock record and preserved chat data.
+- The release web build with `--no-web-resources-cdn`, Edge smoke checks and hover captures at 360 and 1,200 px, all six Dart checks with assertions enabled, and `git diff --check` passed. Flutter analysis reported the existing 18 Material deprecation notices. Android device instrumentation remains pending.
+
+## 2026-12-14 — Calls date filter dialog
+
+- Updated `lib/calls/archive_calls_tab.dart` and `docs/UI_UX_DESIGN_BRIEF.md`. The Calls **Filter** button opens a dialog with separate Start date and End date calendars. Each calendar can jump to a year, and the dialog displays the full dates on separate rows. Apply is disabled when the end date precedes the start date.
+- Updated `tool/check_edge_archive.cjs` and this log. The smoke check selects dates two years apart through the separate calendars. Used Graphify to locate the Calls filter. The release web build, 360 px and 1,200 px Edge smoke checks, Dart archive projection check, and `git diff --check` passed. Flutter analysis reported the existing 18 Material deprecation notices. Android device verification remains pending.
+
+## 2026-12-14 — Calls date range and chat details header
+
+- Updated `lib/calls/archive_calls_tab.dart` and `lib/archive/archive_models.dart`. The Calls filter accepts an inclusive start and end date, combines with chat-name filtering, and applies the selected sort. Clearing the range restores calls with unknown dates.
+- Updated `lib/chats/chat_reader.dart`. The profile picture and local chat name form one accessible Chat details button. Removed the separate info icon. The plus button still adds imports.
+- Updated `docs/APP_FLOW.md`, `docs/PRD.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `docs/TRD.md`, and this log. Used Graphify to trace the reader and Calls code before editing.
+- Updated `tool/check_archive_projection.dart` and `tool/check_edge_archive.cjs` for inclusive bounds, combined filters, clearing dates, and keyboard activation of the header. All six Dart checks, the web release build, and Edge smoke checks at 425 and 1,200 px passed. `git diff --check` passed. Analysis reported the existing 18 Material deprecation notices. Android device verification remains pending.
+
+## 2026-12-14 — Graphify refresh
+
+- Ran `graphify update .` with the existing source allowlist. Regenerated `graphify-out/graph.json`, `graphify-out/graph.html`, `graphify-out/GRAPH_REPORT.md`, and the local Graphify cache and backup metadata. Updated the report’s navigation and recorded the refresh here.
+- Verified 1,007 nodes, 1,581 relationships and 51 communities. The graph resolves the current Calls tab and sort option, import date preference, and password dialog. All previous semantic edges were retained.
+- Reused existing documentation concepts. Full semantic re-extraction and app tests were skipped. The Android manifest remains unclassified, and the Kotlin instrumentation file was only partly parsed.
+
+## 2026-12-13 — Calls filters and sorting
+
+- Updated `docs/APP_FLOW.md`, `docs/PRD.md`, `docs/TRD.md`, `docs/UI_UX_DESIGN_BRIEF.md`, and this log. Specified combined chat-name and date filters, with newest-first or A–Z sorting.
+- Updated `lib/calls/archive_calls_tab.dart` and `lib/archive/archive_models.dart`. Name matching uses the local chat title and ignores case. The date filter matches a single known calendar date. Filters combine before sorting, and locked calls stay excluded.
+- Updated `tool/check_archive_projection.dart` and `tool/check_edge_archive.cjs` to verify combined filters, both sort orders, date selection and clearing, and locked-chat exclusion. All six Dart checks passed. Analysis reported only 18 Material deprecation notices. The release build and Edge smoke checks passed at 425 and 1,200 px. Android device verification remains pending.
+
+## 2026-12-13 — Simpler import review and tighter navigation
+
+- Updated the import and design docs before implementation. The review relies on detected type and sender attribution. Settings holds the date-order fallback, and the reader displays full month names.
+- Updated `README.md`, `docs/APP_FLOW.md`, `docs/PRD.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/UI_UX_DESIGN_BRIEF.md`, and this log. Updated `lib/import/whatsapp_import_page.dart`, `lib/import/whatsapp_import_summary.dart`, `lib/import/whatsapp_import_candidate.dart`, and `lib/import/whatsapp_text_parser.dart`. Imports classify chat type, recognize You without asking, and preserve source attribution if no identity is available.
+- Updated `lib/settings/settings_tab.dart`, `lib/archive/archive_store.dart`, `lib/archive/archive_models.dart`, and `lib/archive/browser_archive.dart` for saved date-order preferences, full-month display, and preservation of new sender attribution on append. Updated Android `MainActivity.kt` and `android/app/src/main/res/xml/archive_backup_rules.xml` for local-only preference storage. Reduced the floating bar’s vertical insets in `lib/app/vault_home.dart` while retaining the 48-unit tap target.
+- Updated `tool/check_archive_projection.dart`, `tool/check_whatsapp_call.dart`, and `tool/check_edge_archive.cjs`. Flutter analysis reported only 18 Material deprecations. All six Dart checks passed. The release build passed Edge smoke tests at 425 and 1,200 px, covering detected chat types, sender handling, a saved date preference after reload, full month names, and merge. `git diff --check` passed. Android device verification remains pending.
+
+## 2026-12-13 — Floating navigation and lock dialog refinement
+
+- Updated `docs/UI_UX_DESIGN_BRIEF.md`, `docs/APP_FLOW.md`, `README.md`, and this log before implementation. The brief specifies a text-only frosted bar over scrolling content, gesture and keyboard row actions, and spaced password fields.
+- Updated `lib/app/vault_home.dart`, `lib/theme/vault_style.dart`, `lib/calls/archive_calls_tab.dart`, and `lib/settings/settings_tab.dart` so the narrow navigation overlays scrolling content while the last row can scroll above it. Removed the visible overflow button and kept long press, right-click, and keyboard row actions.
+- Updated `lib/chats/chat_password_dialog.dart` for dialog and field spacing. Updated `tool/check_edge_archive.cjs` to exercise the row menu without the overflow button and to capture synthetic screenshots under `.tmp/floating-nav-review/` during review.
+- Flutter analysis reported only 18 Material deprecation notices. The release web build and Edge smoke checks passed at 425 and 1,200 px, and `git diff --check` passed. Reviewed the rendered narrow dialog and bar. Android device and assistive-technology verification remain pending.
+
+## 2026-12-13 — Implemented local per-chat locks and row actions
+
+- Created `lib/archive/chat_lock_policy.dart`, `lib/chats/chat_password_dialog.dart`, `lib/platform/chat_password_native.dart`, `lib/platform/chat_password_web.dart`, and `tool/check_chat_lock_policy.dart`.
+- Updated `lib/app/chat_vault_app.dart`, `lib/app/vault_home.dart`, `lib/archive/archive_models.dart`, `lib/archive/archive_store.dart`, `lib/archive/browser_archive.dart`, `lib/chats/chat_details_page.dart`, `lib/chats/locked_chats_page.dart`, and `lib/settings/settings_tab.dart`. Added row actions, independent password dialogs and retry state, reader relock, and visible pin and lock indicators. Removed the ordinary Settings vault and AI/account entries. Preserved a read-only path for existing encrypted chats.
+- Updated `MainActivity.kt`, `ArchiveDatabase.kt`, and `ArchiveTransfer.kt` in the Android adapter, and extended `ArchiveVaultInstrumentation.kt`. Android schema v5 adds per-chat lock records and bulk exports omit locked chats. Browser lock state lives in IndexedDB. Both platforms use salted PBKDF2 verifiers without adding archive encryption.
+- Updated `tool/check_edge_archive.cjs`, `README.md`, `docs/DATA_SCHEMA.md`, `docs/TRD.md`, and this log. Verification results are recorded below.
+- `flutter analyze --no-pub --no-fatal-infos` passed with 18 Material import deprecation notices. All six Dart assertion checks passed. A new release web build passed the Edge smoke check at 425 and 1,200 px, including pin and lock indicators, password isolation, the retry limit after reload, Calls filtering, and confirmed deletion. Android Gradle could not obtain the required Kotlin plugin and Android builder JARs in this environment, so APK and instrumentation verification remain pending. No device data was used. APK signing and publication are separate release work.
+
+## 2026-12-13 — Local-only release and per-chat lock plan
+
+- Updated `README.md`, `docs/PRD.md`, `docs/APP_FLOW.md`, `docs/UI_UX_DESIGN_BRIEF.md`, `docs/TRD.md`, `docs/DATA_SCHEMA.md`, `docs/IMPLEMENTATION_PLAN.md`, and this log. Planned Android APK distribution through GitHub Releases and an optional free mobile channel. Confirmed no login, cloud storage or Google Play release.
+- Replaced the planned shared vault UX with locked rows, long-press actions, one password-confirmation dialog and independent daily retry limits. Kept legacy Android data preservation as an upgrade requirement. The existing application and data were untouched.
+- Documentation consistency review only. Implementation, runtime checks, and APK distribution remain pending.
 
 ## 2026-12-08 — GitHub development source
 

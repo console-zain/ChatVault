@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../archive/archive_store.dart';
-import '../chats/locked_chats_page.dart';
+import '../import/whatsapp_text_parser.dart' show WhatsAppDateOrder;
 import '../theme/vault_style.dart';
 import 'archive_backup_page.dart';
 import 'archive_help_page.dart';
@@ -13,19 +13,21 @@ class SettingsTab extends StatelessWidget {
     required this.light,
     required this.onThemeChanged,
     required this.archiveCount,
+    required this.bottomInset,
     required this.onRestore,
   });
 
   final bool light;
   final ValueChanged<bool> onThemeChanged;
   final int archiveCount;
+  final double bottomInset;
   final VoidCallback onRestore;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
       key: const PageStorageKey('settings'),
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
       children: [
         GlassSurface(
           padding: EdgeInsets.zero,
@@ -41,16 +43,11 @@ class SettingsTab extends StatelessWidget {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
-              if (hasPrivateArchive) ...[
-                ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: const Text('Locked chats'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const LockedChatsPage()),
-                  ),
-                ),
+              if (canManageArchive) ...[
+                const _ImportDateOrderSetting(),
                 const Divider(height: 1, indent: 56),
+              ],
+              if (hasPrivateArchive) ...[
                 ListTile(
                   title: const Text('Local data'),
                   trailing: const Icon(Icons.chevron_right),
@@ -59,6 +56,8 @@ class SettingsTab extends StatelessWidget {
                   ),
                 ),
                 const Divider(height: 1, indent: 56),
+              ],
+              if (canManageArchive) ...[
                 ListTile(
                   title: const Text('Export all chats'),
                   subtitle: Text('$archiveCount saved chats'),
@@ -84,19 +83,6 @@ class SettingsTab extends StatelessWidget {
                   MaterialPageRoute<void>(builder: (_) => const ArchiveHelp()),
                 ),
               ),
-              const Divider(height: 1, indent: 56),
-              ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: const Text('AI and account'),
-                subtitle: const Text('Coming in a future update'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showPreviewInfo(
-                  context,
-                  title: 'AI and account',
-                  icon: Icons.person_outline,
-                  message: 'AI questions and sign-in are still in development.',
-                ),
-              ),
             ],
           ),
         ),
@@ -105,24 +91,60 @@ class SettingsTab extends StatelessWidget {
   }
 }
 
-void _showPreviewInfo(
-  BuildContext context, {
-  required String title,
-  required IconData icon,
-  required String message,
-}) {
-  showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      icon: Icon(icon),
-      title: Text(title),
-      content: Text(message),
-      actions: [
-        FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Done'),
-        ),
-      ],
+class _ImportDateOrderSetting extends StatefulWidget {
+  const _ImportDateOrderSetting();
+
+  @override
+  State<_ImportDateOrderSetting> createState() => _ImportDateOrderSettingState();
+}
+
+class _ImportDateOrderSettingState extends State<_ImportDateOrderSetting> {
+  final dayFirst = 'Day / month / year';
+  final monthFirst = 'Month / day / year';
+  late var order = loadImportDateOrder();
+
+  Future<void> chooseOrder() async {
+    final selected = await showDialog<WhatsAppDateOrder>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Import date order'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Used when a new export’s dates don’t establish an order.'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, WhatsAppDateOrder.dayFirst),
+            child: Text(dayFirst),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, WhatsAppDateOrder.monthFirst),
+            child: Text(monthFirst),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    try {
+      await saveImportDateOrder(selected);
+      if (mounted) setState(() => order = Future.value(selected));
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('The import date order could not be saved.')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<WhatsAppDateOrder>(
+    future: order,
+    builder: (context, snapshot) => ListTile(
+      title: const Text('Import date order'),
+      subtitle: Text(snapshot.data == WhatsAppDateOrder.monthFirst ? monthFirst : dayFirst),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: chooseOrder,
     ),
   );
 }

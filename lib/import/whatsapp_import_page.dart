@@ -1,9 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show compute, kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
@@ -12,14 +11,11 @@ import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
 import 'whatsapp_archive_messages.dart';
 import 'whatsapp_import_candidate.dart';
+import 'whatsapp_folder_review.dart';
 import 'whatsapp_import_summary.dart';
 import 'whatsapp_text_parser.dart';
 import '../platform/archive_file_picker.dart'
     if (dart.library.js_interop) '../platform/archive_file_picker_web.dart';
-
-WhatsAppTranscript _parseWithDateOrder(
-  (Uint8List, WhatsAppDateOrder) input,
-) => parseWhatsAppText(utf8.decode(input.$1), dateOrder: input.$2);
 
 class WhatsAppImport extends StatefulWidget {
   const WhatsAppImport({super.key, required this.chatId, this.target});
@@ -35,12 +31,15 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
   final name = TextEditingController();
   var busy = false;
   var saving = false;
+  var folderMode = false;
   Uint8List? sourceBytes;
   String? error;
   String? filename;
   String? archiveNotice;
   String? ownSender;
-  String kind = 'personal';
+  String? get explicitSelf => participants.contains('You') ? 'You' :
+      participants.where((label) => label.toLowerCase() == 'you').singleOrNull;
+  String get kind => widget.target?.kind ?? (participants.length > 2 ? 'group' : 'personal');
   List<WhatsAppEvent> events = [];
   List<String> participants = [];
   bool hasPreamble = false;
@@ -53,27 +52,6 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
   String? batch;
   final zipStages = <String>{};
   bool keepUnmatched = false;
-  WhatsAppDateOrder dateOrder = WhatsAppDateOrder.unknown;
-
-  Future<void> changeDateOrder(WhatsAppDateOrder value) async {
-    final original = sourceBytes;
-    if (busy || original == null) return;
-    setState(() => busy = true);
-    try {
-      final result = await compute(_parseWithDateOrder, (original, value));
-      if (mounted) {
-        setState(() {
-          events = result.events;
-          dateOrder = value;
-        });
-      }
-    } on FormatException {
-      if (mounted) setState(() => error = 'The dates could not be interpreted.');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
   Future<void> releaseZipStages(Set<String> stages) async {
     if (stages.isEmpty) return;
     try {
@@ -86,19 +64,17 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
   void reviewCandidate(WhatsAppImportCandidate choice) {
     sourceBytes = choice.bytes;
     keepUnmatched = false;
-    dateOrder = choice.dateOrder;
     filename = choice.name;
     final basename = choice.name.split('/').last;
     name.text = basename.substring(0, basename.length - 4).characters.take(120).toString();
     events = choice.events;
     participants = events.map((event) => event.sender).nonNulls.toSet().toList();
     final target = widget.target;
-    kind = target?.kind ?? (participants.length > 2 ? 'group' : 'personal');
     final owners = participants.where(
       (label) => target?.ownSender != null &&
           (target!.sourceAliases[label] ?? label) == target.ownSender,
     ).toList();
-    ownSender = owners.length == 1 ? owners.single : null;
+    ownSender = explicitSelf ?? owners.singleOrNull;
     aliases.clear();
     sameChat = false;
     merge = true;
@@ -149,6 +125,26 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
     return additions;
   }
 
+  Future<void> chooseFolder() async {
+    setState(() { busy = true; error = null; });
+    try {
+      final folder = await pickWhatsAppFolder(loadImportDateOrder);
+      if (!mounted || folder == null) return;
+      if (folder.sources.isEmpty) {
+        setState(() => error = 'This folder did not contain a supported WhatsApp export.');
+        return;
+      }
+      final chat = await Navigator.of(context).push<PreviewChat>(
+        MaterialPageRoute(builder: (_) => WhatsAppFolderReview(folder, target: widget.target)),
+      );
+      if (mounted && chat != null) Navigator.of(context).pop([chat]);
+    } on Exception {
+      if (mounted) setState(() => error = 'The selected folder could not be opened.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> chooseFile() async {
     setState(() {
       busy = true;
@@ -167,6 +163,7 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
         'unsupported' => 'Choose a supported WhatsApp export.',
         'invalid_archive' => 'This ZIP is damaged, unsupported, or exceeds the import limits.',
         'too_large' => 'Choose a text export of 2 MiB or less.',
+        'too_many_files' => 'Choose up to 256 files totaling no more than 64 MiB.',
         'open_failed' => 'The selected file could not be opened.',
         'platform' => 'File import is available on Android and in the browser.',
         _ => null,
@@ -178,7 +175,8 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
       var skipped = (file['failures'] as List<dynamic>?)?.length ?? 0;
       skipped += file['skipped'] as int? ?? 0;
       final entries = file['texts'] as List<dynamic>? ?? [file];
-      final parsed = await readWhatsAppImportCandidates(entries, () => mounted);
+      final fallback = await loadImportDateOrder();
+      final parsed = await readWhatsAppImportCandidates(entries, () => mounted, fallback);
       if (!mounted) return;
       final choices = parsed.candidates;
       skipped += parsed.unreadable;
@@ -209,6 +207,8 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
       final skippedCompanions = file['skippedCompanions'] as int? ?? 0;
       final notices = [
         if (file['archiveName'] case final String archive) 'From $archive.',
+        if (file['skippedNames'] case final List<String> names when names.isNotEmpty)
+          'Skipped files: ${names.join(', ')}.',
         if (skipped > 0) '$skipped unreadable or oversized text files were skipped.',
         if (otherFiles > 0) '$otherFiles non-text files were found. File limits and matching apply.',
         if (skippedCompanions > 0) '$skippedCompanions incompatible, oversized, or ambiguous companion files were skipped.',
@@ -250,7 +250,7 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
           ? compareArchiveOverlap(target.events, events, keys, sourcePairs: target.adjacentSourcePairs)
           : (matches: <int, String>{}, possible: <int>{});
       final messages = whatsappArchiveMessages(
-        events, ownSender: ownSender, keys: keys,
+        events, ownSender: keys[ownSender], keys: keys,
         matches: overlap.matches, possible: overlap.possible,
       );
       final chatName = target?.name ?? name.text.trim();
@@ -260,6 +260,7 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
         if (kIsWeb) 'reviewedImports': [for (final source in target?.imports ?? []) source.id],
         'batch': batch,
         'zipStage': candidates[candidateIndex].zipStage,
+        if (kIsWeb) 'browserMedia': candidates[candidateIndex].browserMedia,
         'keepUnmatched': keepUnmatched,
         'name': chatName,
         'initials': chatName.characters.first.toUpperCase(),
@@ -315,6 +316,15 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
     final overlap = target != null && reviewing && merge && canAppend
         ? compareArchiveOverlap(target.events, events, keys, sourcePairs: target.adjacentSourcePairs)
         : null;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final text = theme.textTheme;
+    final secondary = text.bodyMedium?.copyWith(color: colors.onSurfaceVariant);
+    final primaryButton = FilledButton.styleFrom(
+      minimumSize: const Size(0, 48),
+      visualDensity: VisualDensity.standard,
+    );
+
     return PopScope<List<PreviewChat>>(
       canPop: !saving && opened.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
@@ -323,151 +333,328 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(title: Text(target == null ? 'Import WhatsApp text' : 'Add files to ${target.name}')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(reviewing ? 'Step 2 of 2 · Review' : 'Step 1 of 2 · Select files'),
-            if (reviewing && candidates.length > 1)
-              Text('Conversation ${candidateIndex + 1} of ${candidates.length}'),
-            const SizedBox(height: 8),
-            LinearProgressIndicator(value: busy ? null : (reviewing ? 1 : .5)),
-            const SizedBox(height: 24),
-            if (error != null)
-              Semantics(liveRegion: true, child: Text(error!)),
-            if (reviewing) ...[
-              ...whatsappImportSummary(
-                events: events,
-                senderCount: participants.length,
-                candidate: candidates[candidateIndex],
-                archiveNotice: archiveNotice,
-                dateOrder: dateOrder,
-                hasPreamble: hasPreamble,
-                keepUnmatched: keepUnmatched,
-                onKeepUnmatchedChanged: busy ? null : (value) => setState(() => keepUnmatched = value),
-                onDateOrderChanged: busy ? null : (value) {
-                  if (value != null) changeDateOrder(value);
-                },
-              ),
-              const SizedBox(height: 16),
-              if (target == null) ...[
-              TextField(
-                controller: name,
-                maxLength: 120,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(labelText: 'Chat name'),
-              ),
-              const SizedBox(height: 16),
-              InputDecorator(
-                decoration: const InputDecoration(labelText: 'Chat type'),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    isExpanded: true,
-                    value: kind,
-                    items: const [
-                      DropdownMenuItem(value: 'personal', child: Text('Personal')),
-                      DropdownMenuItem(value: 'group', child: Text('Group')),
-                    ],
-                    onChanged: busy ? null : (value) => setState(() => kind = value!),
+        appBar: AppBar(
+          title: Text(target == null ? 'Import WhatsApp export' : 'Add files to ${target.name}'),
+        ),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: 560,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                children: [
+                  Text(
+                    reviewing ? 'Step 2 of 2 · Review'
+                        : folderMode ? 'Step 1 of 4 · Select folder'
+                        : 'Step 1 of 2 · Select files',
+                    style: text.labelLarge?.copyWith(color: colors.onSurfaceVariant),
                   ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              ],
-              if (participants.isNotEmpty)
-                InputDecorator(
-                  decoration: const InputDecoration(labelText: 'Who is You?'),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: ownSender,
-                      hint: const Text('Choose your sender name'),
-                      items: [
-                        for (final sender in participants)
-                          DropdownMenuItem(
-                            value: sender,
-                            child: Text(sender, overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      onChanged: busy ? null : (value) => setState(() => ownSender = value),
+                  if (reviewing && candidates.length > 1)
+                    Text(
+                      'Conversation ${candidateIndex + 1} of ${candidates.length}',
+                      style: secondary,
                     ),
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: busy ? null : (reviewing ? 1 : folderMode ? .25 : .5),
+                    borderRadius: BorderRadius.circular(4),
+                    semanticsLabel: 'Import progress',
                   ),
-                ),
-              if (target != null) ...[
-                const SizedBox(height: 16),
-                if (senderAlreadyMapped)
-                  const Text('That sender already belongs to another participant in this chat. Choose the sender who represents you.')
-                else if (hasIdentityConflict)
-                  const Text('A different sender was marked You in this chat. Choose the original sender to resolve the conflict.')
-                else if (target.ownSender != null && ownSender != null && ownSender != target.ownSender)
-                  Text('This file uses “$ownSender” for You. The existing chat uses “${target.ownSender}”.'),
-                for (final label in unfamiliar(target))
-                  InputDecorator(
-                    decoration: InputDecoration(labelText: 'Match $label'),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        isExpanded: true,
-                        value: aliases[label],
-                        hint: const Text('Choose who this is'),
-                        items: [
-                          const DropdownMenuItem(value: '', child: Text('Add a new participant')),
-                          for (final person in target.memberNames.entries)
-                            if (person.key != target.ownSender)
-                              DropdownMenuItem(value: person.key, child: Text(person.value)),
-                        ],
-                        onChanged: busy ? null : (value) => setState(() => aliases[label] = value!),
+                  const SizedBox(height: 20),
+                  if (error case final message?) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: Card(
+                        margin: EdgeInsets.zero,
+                        color: colors.errorContainer,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(message, style: TextStyle(color: colors.onErrorContainer)),
+                        ),
                       ),
                     ),
-                  ),
-                CheckboxListTile(
-                  title: const Text('I verified this export belongs to the same WhatsApp chat'),
-                  value: sameChat,
-                  onChanged: busy ? null : (value) => setState(() => sameChat = value!),
-                ),
-                SwitchListTile(
-                  title: const Text('Merge matching entries'),
-                  subtitle: Text(merge ? 'Match evidenced overlaps' : 'Keep every entry'),
-                  value: merge,
-                  onChanged: busy ? null : (value) => setState(() => merge = value),
-                ),
-                if (overlap != null)
-                  Text('${overlap.matches.length} matches · ${overlap.possible.length} possible duplicates kept'),
-              ],
-              const SizedBox(height: 16),
-              Text(
-                hasPrivateArchive
-                    ? 'The chat and its source file will be saved privately on this device.'
-                    : 'The text archive is saved in this browser profile.',
+                    const SizedBox(height: 12),
+                  ],
+                  if (reviewing) ...[
+                    ...whatsappImportSummary(
+                      context,
+                      events: events,
+                      senderCount: participants.length,
+                      chatType: kind == 'group' ? 'Group chat' : 'Personal chat',
+                      candidate: candidates[candidateIndex],
+                      archiveNotice: archiveNotice,
+                      hasPreamble: hasPreamble,
+                      keepUnmatched: keepUnmatched,
+                      onKeepUnmatchedChanged: busy ? null : (value) => setState(() => keepUnmatched = value),
+                    ),
+                    const SizedBox(height: 20),
+                    if (target == null)
+                      TextField(
+                        controller: name,
+                        maxLength: 120,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(labelText: 'Chat name'),
+                      ),
+                    if (explicitSelf == null && participants.isNotEmpty) ...[
+                      Card(
+                        margin: EdgeInsets.zero,
+                        color: colors.surface,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Semantics(
+                                container: true,
+                                header: true,
+                                child: Text('Which sender are you?', style: text.titleMedium),
+                              ),
+                              const SizedBox(height: 8),
+                              Text('Choose your name or emoji to put your messages on the right.', style: secondary),
+                              const SizedBox(height: 16),
+                              DropdownButtonFormField<String>(
+                                key: ObjectKey(events),
+                                initialValue: ownSender ?? '',
+                                decoration: const InputDecoration(
+                                  labelText: 'Sender in the export',
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.all(Radius.circular(16)),
+                                  ),
+                                ),
+                                isExpanded: true,
+                                menuMaxHeight: 320,
+                                items: [
+                                  const DropdownMenuItem(value: '', child: Text('Keep original sender labels')),
+                                  for (final label in participants)
+                                    DropdownMenuItem(
+                                      value: label,
+                                      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    ),
+                                ],
+                                onChanged: busy ? null : (value) => setState(() {
+                                  ownSender = value == '' ? null : value;
+                                  aliases.clear();
+                                  sameChat = false;
+                                }),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (target != null) const SizedBox(height: 16),
+                    ],
+                    if (target != null)
+                      Card(
+                        margin: EdgeInsets.zero,
+                        color: colors.surface,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 8,
+                            children: [
+                              Semantics(container: true, header: true, child: Text('Add to existing chat', style: text.titleMedium)),
+                              if (senderAlreadyMapped)
+                                Text(
+                                  'The selected sender already belongs to another participant in this chat.',
+                                  style: TextStyle(color: colors.error),
+                                )
+                              else if (hasIdentityConflict)
+                                Text(
+                                  'This export has more than one sender label mapped to You. The chat cannot be appended.',
+                                  style: TextStyle(color: colors.error),
+                                )
+                              else if (target.ownSender != null && ownSender != null && ownSender != target.ownSender)
+                                Text('This file uses “$ownSender” for You. The existing chat uses “${target.ownSender}”.', style: secondary),
+                              for (final label in unfamiliar(target))
+                                InputDecorator(
+                                  decoration: InputDecoration(labelText: 'Match $label'),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      isExpanded: true,
+                                      value: aliases[label],
+                                      hint: const Text('Choose who this is'),
+                                      items: [
+                                        const DropdownMenuItem(value: '', child: Text('Add a new participant')),
+                                        for (final person in target.memberNames.entries)
+                                          if (person.key != target.ownSender)
+                                            DropdownMenuItem(value: person.key, child: Text(target.displayMemberName(person.key))),
+                                      ],
+                                      onChanged: busy ? null : (value) => setState(() => aliases[label] = value!),
+                                    ),
+                                  ),
+                                ),
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('I verified this export belongs to the same WhatsApp chat'),
+                                value: sameChat,
+                                onChanged: busy ? null : (value) => setState(() => sameChat = value!),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Merge matching entries'),
+                                subtitle: Text(merge ? 'Match evidenced overlaps' : 'Keep every entry'),
+                                value: merge,
+                                onChanged: busy ? null : (value) => setState(() => merge = value),
+                              ),
+                              if (overlap != null)
+                                Text(
+                                  '${overlap.matches.length} matches · ${overlap.possible.length} possible duplicates kept',
+                                  style: secondary,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Icon(Icons.lock_outline, size: 16, color: colors.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            hasPrivateArchive
+                                ? 'The chat and its source file will be saved privately on this device.'
+                                : 'The chat and selected attachments are saved in this browser profile.',
+                            style: secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      style: primaryButton,
+                      onPressed: !busy &&
+                              (target != null || name.text.trim().isNotEmpty) &&
+                              canAppend
+                          ? openConversation
+                          : null,
+                      child: Text(
+                        saving ? 'Saving…' : canManageArchive
+                            ? candidateIndex + 1 < candidates.length ? 'Save and review next' : 'Save and open chat'
+                            : 'Open for this session',
+                      ),
+                    ),
+                    if (candidates.length > 1)
+                      TextButton(onPressed: busy ? null : advanceReview, child: const Text('Skip this conversation')),
+                    if (opened.isEmpty)
+                      TextButton(onPressed: busy ? null : chooseFile, child: const Text('Choose different files')),
+                  ] else if (kIsWeb) ...[
+                    Semantics(
+                      header: true,
+                      child: Text('Choose a WhatsApp export', style: text.titleLarge),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      folderMode
+                          ? 'Review the WhatsApp exports in a folder together.'
+                          : 'Pick individual WhatsApp exports and their attachments.',
+                      style: secondary,
+                    ),
+                    const SizedBox(height: 16),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _importModeTile(false, 'Files', Icons.description_outlined)),
+                          const SizedBox(width: 12),
+                          Expanded(child: _importModeTile(true, 'Folder', Icons.folder_outlined)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      style: primaryButton,
+                      onPressed: busy ? null : folderMode ? chooseFolder : chooseFile,
+                      child: Text(folderMode ? 'Choose folder' : 'Choose file'),
+                    ),
+                  ] else
+                    Card(
+                      margin: EdgeInsets.zero,
+                      color: colors.surface,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Icon(Icons.folder_open_outlined, size: 32, color: colors.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 12),
+                            Semantics(
+                              container: true,
+                              header: true,
+                              child: Text('Choose a WhatsApp export', style: text.titleLarge),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              hasPrivateArchive
+                                  ? 'Choose WhatsApp text files up to 2 MiB each or ZIPs up to 32 MiB each.'
+                                  : 'Select a WhatsApp text export.',
+                              style: secondary,
+                            ),
+                            const SizedBox(height: 20),
+                            FilledButton(
+                              style: primaryButton,
+                              onPressed: busy ? null : chooseFile,
+                              child: const Text('Choose file'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: !busy &&
-                        (target != null || name.text.trim().isNotEmpty) &&
-                        (ownSender != null || participants.isEmpty) &&
-                        canAppend
-                    ? openConversation
-                    : null,
-                child: Text(
-                  saving ? 'Saving…' : canManageArchive
-                      ? candidateIndex + 1 < candidates.length ? 'Save and review next' : 'Save and open chat'
-                      : 'Open for this session',
-                ),
-              ),
-              if (candidates.length > 1)
-                TextButton(onPressed: busy ? null : advanceReview, child: const Text('Skip this conversation')),
-              if (opened.isEmpty)
-                TextButton(onPressed: busy ? null : chooseFile, child: const Text('Choose different files')),
-            ] else ...[
-              Text(hasPrivateArchive
-                  ? 'Choose WhatsApp text files up to 2 MiB each or ZIPs up to 32 MiB each.'
-                  : 'Select one WhatsApp .txt export, up to 2 MiB per file.'),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: busy ? null : chooseFile, child: const Text('Choose file')),
-            ],
-          ],
+            ),
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _importModeTile(bool folder, String label, IconData icon) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final selected = folderMode == folder;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(color: selected ? colors.primary : colors.outline),
+    );
+    return Semantics(
+      checked: selected,
+      inMutuallyExclusiveGroup: true,
+      enabled: !busy,
+      child: Material(
+        color: selected ? colors.primaryContainer : colors.surface,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: busy ? null : () => setState(() {
+            folderMode = folder;
+            error = null;
+          }),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Icon(
+                    selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: selected ? colors.primary : colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Icon(icon, size: 48, color: selected ? colors.primary : colors.onSurface),
+                const SizedBox(height: 12),
+                Text(label, textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

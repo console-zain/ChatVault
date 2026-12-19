@@ -19,16 +19,27 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.bouncycastle.crypto.digests.SHA256Digest
+import org.bouncycastle.crypto.generators.PKCS5S2ParametersGenerator
+import org.bouncycastle.crypto.params.KeyParameter
 
 class MainActivity : FlutterActivity() {
     private var pendingImport: MethodChannel.Result? = null
-    private var backupExport: Pair<String?, Boolean>? = null
+    private data class BackupExport(val chat: String?, val media: Boolean, val access: Boolean)
+
+    private var backupExport: BackupExport? = null
     private var reviewedBackup: Pair<File, ArchiveTransfer.Preview>? = null
 
     private var lockedScreen = false
     private var foreground = false
     private var vaultEpoch = 0L
     private var vault: ArchiveVault? = null
+    private val sharedMedia = mutableSetOf<Uri>()
+
+    private fun revokeSharedMedia() {
+        for (uri in sharedMedia) revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        sharedMedia.clear()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -67,7 +78,7 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
-                    "status", "authenticate", "list", "open", "protect", "reset" -> {
+                    "authenticate", "list", "open" -> {
                         val password = call.arguments as? ByteArray
                         if (!foreground || !lockedScreen) {
                             password?.fill(0)
@@ -78,48 +89,21 @@ class MainActivity : FlutterActivity() {
                         archiveWorker.execute {
                             val outcome = runCatching {
                                 when (call.method) {
-                                    "status" -> mapOf(
-                                        "enrolled" to credentials.isEnrolled(),
-                                        "count" to archive.lockedCount(),
-                                    )
                                     "authenticate" -> {
                                         val secret = requireNotNull(password)
                                         require(secret.size in 1..1024)
                                         vault?.close()
                                         vault = null
-                                        vault = if (credentials.isEnrolled()) credentials.unlock(secret)
-                                        else {
-                                            require(archive.lockedCount() == 0 && secret.size >= 8)
-                                            credentials.enroll(secret)
-                                        }
+                                        vault = credentials.unlock(secret)
                                         null
                                     }
                                     "list" -> archive.listLockedChats(checkNotNull(vault))
-                                    "open" -> archive.openLockedChat(call.arguments as String, checkNotNull(vault)).toString()
-                                    "protect" -> {
-                                        val id = call.arguments as String
-                                        val key = checkNotNull(vault)
-                                        try {
-                                            archive.lockConversation(id, key)
-                                            "locked"
-                                        } catch (failure: Exception) {
-                                            if (!archive.isLocked(id)) throw failure
-                                            "cleanup_pending"
-                                        }
-                                    }
-                                    else -> {
-                                        vault?.close()
-                                        vault = null
-                                        archive.resetLockedChats(call.arguments as Int)
-                                        credentials.reset()
-                                        null
-                                    }
+                                    else -> archive.openLockedChat(call.arguments as String, checkNotNull(vault)).toString()
                                 }
                             }
                             password?.fill(0)
                             runOnUiThread {
-                                val committed = call.method in setOf("protect", "reset") && outcome.isSuccess
-                                if (!committed && (!foreground || !lockedScreen || epoch != vaultEpoch)) {
+                                if (!foreground || !lockedScreen || epoch != vaultEpoch) {
                                     result.error("relocked", null, null)
                                 } else outcome.fold(
                                     onSuccess = result::success,
@@ -158,7 +142,7 @@ class MainActivity : FlutterActivity() {
         configureLockedChats(flutterEngine, archive)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chat_vault/archive")
             .setMethodCallHandler { call, result ->
-                if (call.method !in setOf("load", "openChat", "saveText", "saveTheme", "previewDelete", "deleteImport", "editChat", "renameMember", "starEvent", "savePicture", "listGroupLinks", "changeGroupLink", "storageSummary")) {
+                if (call.method !in setOf("load", "openChat", "saveText", "saveTheme", "previewDelete", "deleteImport", "editChat", "renameMember", "starEvent", "savePicture", "listGroupLinks", "changeGroupLink", "storageSummary", "chatLockRecord", "replaceChatLock", "pinChat", "deleteChat", "deriveChatPassword", "importDateOrder", "saveImportDateOrder")) {
                     result.notImplemented()
                 } else {
                     archiveWorker.execute {
@@ -166,7 +150,42 @@ class MainActivity : FlutterActivity() {
                             val data = when (call.method) {
                                 "load" -> archive.load()
                                 "storageSummary" -> archive.storageSummary()
-                                "openChat" -> archive.openChat(requireNotNull(call.arguments as? String))
+                                "importDateOrder" -> getSharedPreferences("import_preferences", MODE_PRIVATE)
+                                    .getString("date_order", null)
+                                "saveImportDateOrder" -> {
+                                    val order = call.arguments as? String
+                                    require(order == "dayFirst" || order == "monthFirst")
+                                    check(getSharedPreferences("import_preferences", MODE_PRIVATE).edit()
+                                        .putString("date_order", order).commit())
+                                    null
+                                }
+                                "openChat" -> archive.openChat(
+                                    requireNotNull(call.argument<String>("chat")),
+                                    call.argument<Boolean>("access") == true,
+                                )
+                                "chatLockRecord" -> archive.chatLockRecord(requireNotNull(call.arguments as? String))
+                                "replaceChatLock" -> archive.replaceChatLock(
+                                    requireNotNull(call.argument<String>("chat")),
+                                    call.argument<String>("expected"),
+                                    call.argument<String>("updated"),
+                                )
+                                "pinChat" -> archive.pinChat(
+                                    requireNotNull(call.argument<String>("chat")),
+                                    call.argument<Boolean>("pinned") == true,
+                                ).let { null }
+                                "deleteChat" -> archive.deleteChat(requireNotNull(call.arguments as? String)).let { null }
+                                "deriveChatPassword" -> {
+                                    val secret = requireNotNull(call.argument<ByteArray>("password"))
+                                    val salt = requireNotNull(call.argument<ByteArray>("salt"))
+                                    try {
+                                        require(secret.size in 1..1024 && salt.size == 16)
+                                        val generator = PKCS5S2ParametersGenerator(SHA256Digest())
+                                        generator.init(secret, salt, 600000)
+                                        (generator.generateDerivedParameters(256) as KeyParameter).key
+                                    } finally {
+                                        secret.fill(0)
+                                    }
+                                }
                                 "listGroupLinks" -> archive.listGroupLinks(requireNotNull(call.arguments as? String))
                                 "changeGroupLink" -> archive.changeGroupLink(
                                     requireNotNull(call.argument<String>("chat")),
@@ -208,7 +227,13 @@ class MainActivity : FlutterActivity() {
                                 )
                                 else -> archive.saveTheme(call.arguments == true).let { null }
                             }
-                            result.success(data)
+                            if (call.method == "replaceChatLock" && data == true &&
+                                call.argument<String>("updated") != null) {
+                                runOnUiThread {
+                                    revokeSharedMedia()
+                                    result.success(data)
+                                }
+                            } else result.success(data)
                         } catch (_: ArchiveDatabase.DuplicateMemberName) {
                             result.error("duplicate_member", null, null)
                         } catch (_: Exception) {
@@ -244,7 +269,9 @@ class MainActivity : FlutterActivity() {
                             val media = exporting && call.argument<Boolean>("media") == true
                             val mime = if (media) "application/zip" else "text/plain"
                             val backupName = if (media) "ChatVault backup.zip" else "ChatVault backup.txt"
-                            backupExport = if (exporting) call.argument<String>("chat") to media else null
+                            backupExport = if (exporting) BackupExport(
+                                call.argument<String>("chat"), media, call.argument<Boolean>("access") == true,
+                            ) else null
                             val intent = Intent(if (exporting) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE)
                                 .setType(if (exporting) mime else "*/*")
@@ -275,12 +302,50 @@ class MainActivity : FlutterActivity() {
                             selected?.first?.delete()
                         }
                     }
+                    call.method in setOf("playVideo", "videoThumbnail") -> {
+                        val thumbnail = call.method == "videoThumbnail"
+                        val id = call.argument<String>("id")
+                        val access = call.argument<String>("access")
+                        val epoch = vaultEpoch
+                        val worker = if (thumbnail) videoThumbnailWorker else archiveWorker
+                        worker.execute {
+                            val media = runCatching { id?.let(archive::resolveMedia) }.getOrNull()
+                            val locked = media?.let {
+                                runCatching { archive.chatLockRecord(it.chat) != null }.getOrDefault(true)
+                            } ?: false
+                            val allowed = media != null && media.mimeType.startsWith("video/") &&
+                                (!locked || access == media.chat)
+                            val preview = if (thumbnail && allowed) {
+                                runCatching { archiveVideoThumbnail(checkNotNull(media).file) }.getOrNull()
+                            } else null
+                            runOnUiThread {
+                                if (!foreground || epoch != vaultEpoch || !allowed || media == null || id == null) {
+                                    if (thumbnail) result.success(null) else result.error("missing_media", null, null)
+                                } else if (thumbnail) {
+                                    result.success(preview)
+                                } else {
+                                    val uri = Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT)
+                                        .authority("$packageName.archive-media").appendPath(id).build()
+                                    try {
+                                        startActivity(Intent(this, ArchiveVideoActivity::class.java).setData(uri)
+                                            .putExtra("protected", locked))
+                                        result.success(null)
+                                    } catch (_: RuntimeException) {
+                                        result.error("video_failed", null, null)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     call.method == "openAttachment" -> archiveWorker.execute {
                         val id = call.arguments as? String
-                        val attachment = runCatching { id?.let(archive::resolveMedia) }.getOrNull()
+                        val media = runCatching { id?.let(archive::resolveMedia) }.getOrNull()
+                        val attachment = runCatching { id?.let(archive::shareableMedia) }.getOrNull()
                         runOnUiThread {
-                            if (id == null || attachment == null) {
+                            if (id == null || media == null) {
                                 result.error("missing_media", null, null)
+                            } else if (attachment == null) {
+                                result.error("chat_locked", null, null)
                             } else {
                                 val uri = Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT)
                                     .authority("$packageName.archive-media").appendPath(id).build()
@@ -288,6 +353,7 @@ class MainActivity : FlutterActivity() {
                                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 try {
                                     startActivity(Intent.createChooser(view, null))
+                                    sharedMedia.add(uri)
                                     result.success(null)
                                 } catch (_: RuntimeException) {
                                     result.error("no_viewer", null, null)
@@ -391,11 +457,11 @@ class MainActivity : FlutterActivity() {
                 var retained = false
                 try {
                     if (export != null) {
-                        archive.writeBackup(export.first, export.second, file)
+                        archive.writeBackup(export.chat, export.media, file, export.access)
                         val output = contentResolver.openOutputStream(uri, "wt")
                             ?: error("No backup destination")
                         output.use { destination -> file.inputStream().use { it.copyTo(destination) } }
-                        displayName(uri) ?: if (export.second) "ChatVault backup.zip" else "ChatVault backup.txt"
+                        displayName(uri) ?: if (export.media) "ChatVault backup.zip" else "ChatVault backup.txt"
                     } else {
                         reviewedBackup?.first?.delete()
                         reviewedBackup = null
@@ -603,6 +669,7 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         val archiveWorker = Executors.newSingleThreadExecutor()
+        val videoThumbnailWorker = Executors.newSingleThreadExecutor()
         var archiveStore: ArchiveDatabase? = null
         const val IMPORT_TEXT_REQUEST = 2301
         const val IMPORT_PICTURE_REQUEST = 2302

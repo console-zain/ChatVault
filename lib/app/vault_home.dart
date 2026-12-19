@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
 import '../calls/archive_calls_tab.dart';
+import '../chats/archive_delete_undo.dart';
 import '../chats/chat_reader.dart';
+import '../chats/chat_password_dialog.dart';
+import '../chats/locked_chats_page.dart';
 import '../import/whatsapp_import_page.dart';
 import '../settings/archive_backup_page.dart';
 import '../settings/settings_tab.dart';
@@ -11,6 +15,7 @@ import '../theme/vault_style.dart';
 
 class VaultHome extends StatefulWidget {
   final bool light;
+  final int legacyLocked;
   final ValueChanged<bool> onThemeChanged;
   final List<PreviewChat> initialArchives;
   const VaultHome({
@@ -18,6 +23,7 @@ class VaultHome extends StatefulWidget {
     required this.light,
     required this.onThemeChanged,
     required this.initialArchives,
+    required this.legacyLocked,
   });
 
   @override
@@ -35,8 +41,30 @@ class _VaultHomeState extends State<VaultHome> {
   final query = TextEditingController();
   int tab = 1;
   late final archives = [...widget.initialArchives];
+  String? pendingChatDeletion;
+  List<PreviewChat> get visibleArchives => pendingChatDeletion == null
+      ? archives
+      : archives.where((chat) => chat.id != pendingChatDeletion).toList(growable: false);
   PreviewChat? selected;
   bool opening = false;
+  bool changingChat = false;
+  bool protectedReader = false;
+  int readerEpoch = 0;
+  late final AppLifecycleListener lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    lifecycle = AppLifecycleListener(onHide: _relock);
+  }
+
+  void _relock() {
+    readerEpoch++;
+    releaseChatAccess();
+    if (!mounted || !protectedReader) return;
+    final home = ModalRoute.of(context);
+    if (home != null) Navigator.of(context).popUntil((route) => route == home);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +72,7 @@ class _VaultHomeState extends State<VaultHome> {
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 840;
         final library = Scaffold(
+          extendBody: !wide,
           appBar: AppBar(
             toolbarHeight: MediaQuery.textScalerOf(context).scale(32) + 24,
             titleSpacing: 20,
@@ -71,21 +100,26 @@ class _VaultHomeState extends State<VaultHome> {
           ),
           body: SafeArea(
             bottom: wide,
-            child: switch (tab) {
-              0 => ArchiveCallsTab(
-                archives: archives,
-                onOpen: (chat, event, index) => openChat(
-                  chat, false, eventId: event.id, eventIndex: index,
+            child: Builder(builder: (context) {
+              final bottomInset = wide ? 0.0 : MediaQuery.paddingOf(context).bottom;
+              return switch (tab) {
+                0 => ArchiveCallsTab(
+                  archives: visibleArchives,
+                  bottomInset: bottomInset,
+                  onOpen: (chat, event, index) => openChat(
+                    chat, false, eventId: event.id, eventIndex: index,
+                  ),
                 ),
-              ),
-              1 => chats(wide),
-              _ => SettingsTab(
-                light: widget.light,
-                onThemeChanged: widget.onThemeChanged,
-                archiveCount: archives.length,
-                onRestore: restoreBackup,
-              ),
-            },
+                1 => chats(wide, bottomInset),
+                _ => SettingsTab(
+                  light: widget.light,
+                  bottomInset: bottomInset,
+                  onThemeChanged: widget.onThemeChanged,
+                  archiveCount: visibleArchives.where((chat) => !chat.locked).length,
+                  onRestore: restoreBackup,
+                ),
+              };
+            }),
           ),
           bottomNavigationBar: wide ? null : mobileNavigation(context),
         );
@@ -112,7 +146,7 @@ class _VaultHomeState extends State<VaultHome> {
                   SizedBox(width: 320, child: library),
                   const VerticalDivider(width: 1),
                   Expanded(
-                    child: switch (selected) {
+                    child: switch (selected?.id == pendingChatDeletion ? null : selected) {
                       final chat? => ChatReader(
                         chat,
                         key: ValueKey(chat.id),
@@ -133,10 +167,12 @@ class _VaultHomeState extends State<VaultHome> {
   }
 
   Widget mobileNavigation(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
-    final surface = dark ? scheme.surfaceContainerHigh : scheme.inverseSurface;
-    final ink = dark ? scheme.onSurface : scheme.onInverseSurface;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final ink = scheme.onSurface;
+    final light = theme.brightness == Brightness.light;
+    final selectedFill = light ? scheme.primary : scheme.primaryContainer;
+    final selectedInk = light ? scheme.onPrimary : scheme.onPrimaryContainer;
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -144,13 +180,17 @@ class _VaultHomeState extends State<VaultHome> {
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 320),
-          child: Material(
-            color: surface,
-            elevation: 6,
-            shadowColor: Colors.black38,
-            shape: const StadiumBorder(),
-            child: Padding(
-              padding: const EdgeInsets.all(4),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: const [
+                BoxShadow(color: Colors.black38, offset: Offset(0, 4), blurRadius: 16),
+              ],
+            ),
+            child: GlassSurface(
+              radius: 999,
+              tintOpacity: .66,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Row(
                 children: [
                   for (var i = 0; i < labels.length; i++)
@@ -160,31 +200,35 @@ class _VaultHomeState extends State<VaultHome> {
                         button: true,
                         inMutuallyExclusiveGroup: true,
                         child: Material(
-                          color: tab == i ? ink : Colors.transparent,
-                          shape: const StadiumBorder(),
+                          type: MaterialType.transparency,
                           child: InkWell(
-                            customBorder: const StadiumBorder(),
-                            focusColor: (tab == i ? surface : ink).withValues(alpha: .24),
+                            customBorder: const _NavigationPill(),
+                            focusColor: light && tab == i
+                                ? scheme.onPrimary.withValues(alpha: .16)
+                                : scheme.primary.withValues(alpha: .24),
                             onTap: () {
                               FocusManager.instance.primaryFocus?.unfocus();
                               setState(() => tab = i);
                             },
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 48),
-                              child: Center(
-                                heightFactor: 1,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 8,
-                                  ),
-                                  child: Text(
-                                    labels[i],
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: tab == i ? surface : ink,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
+                            child: Ink(
+                              decoration: ShapeDecoration(
+                                color: tab == i ? selectedFill : Colors.transparent,
+                                shape: const _NavigationPill(),
+                              ),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 48),
+                                child: Center(
+                                  heightFactor: 1,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                                    child: Text(
+                                      labels[i],
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: tab == i ? selectedInk : ink,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -211,9 +255,15 @@ class _VaultHomeState extends State<VaultHome> {
     );
     if (!mounted || chats == null || chats.isEmpty) return;
     setState(() {
-      archives.insertAll(0, chats.reversed.map(
-        (chat) => canManageArchive ? PreviewChat.catalog(chat) : chat,
-      ));
+      for (final chat in chats) {
+        final entry = canManageArchive ? PreviewChat.catalog(chat) : chat;
+        final index = archives.indexWhere((saved) => saved.id == chat.id);
+        if (index < 0) {
+          archives.insert(0, entry);
+        } else {
+          archives[index] = entry;
+        }
+      }
       query.clear();
     });
     openChat(chats.last, wide);
@@ -233,9 +283,10 @@ class _VaultHomeState extends State<VaultHome> {
   }
 
 
-  Widget chats(bool wide) {
+  Widget chats(bool wide, double bottomInset) {
     final term = query.text.trim().toLowerCase();
-    final matches = archives.where(
+    final visible = visibleArchives;
+    final matches = visible.where(
       (chat) => chat.name.toLowerCase().contains(term),
     );
     final filtered = [
@@ -269,11 +320,11 @@ class _VaultHomeState extends State<VaultHome> {
         Expanded(
           child: ListView(
             key: const PageStorageKey('chat-library'),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.fromLTRB(12, 0, 12, bottomInset),
             children: [
-              if (archives.isEmpty)
+              if (visible.isEmpty)
                 ListTile(
-                  title: const Text('Import a WhatsApp text export'),
+                  title: const Text('Import a WhatsApp export'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => importChat(wide),
                 )
@@ -282,21 +333,72 @@ class _VaultHomeState extends State<VaultHome> {
                   padding: EdgeInsets.all(16),
                   child: Text('No chat names match this search.'),
                 ),
-              for (final chat in filtered) ...[
+              if (widget.legacyLocked > 0)
                 ListTile(
-                  selected: wide && chat.id == selected?.id,
-                  selectedTileColor: Theme.of(
-                    context,
-                  ).colorScheme.primaryContainer,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(vaultCornerRadius),
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Open chats from the previous vault'),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const LockedChatsPage()),
                   ),
-                  onTap: () => openChat(chat, wide),
-                  leading: ChatAvatar(chat),
-                  title: Text(chat.name),
-                  trailing: const Tooltip(
-                    message: 'WhatsApp export',
-                    child: Icon(Icons.chat_bubble_outline, size: 18),
+                ),
+              for (final chat in filtered) ...[
+                CallbackShortcuts(
+                  bindings: {
+                    if (canManageArchive) ...{
+                      const SingleActivator(LogicalKeyboardKey.contextMenu): () => showChatActions(chat),
+                      const SingleActivator(LogicalKeyboardKey.f10, shift: true): () => showChatActions(chat),
+                    },
+                  },
+                  child: GestureDetector(
+                    onSecondaryTap: canManageArchive ? () => showChatActions(chat) : null,
+                    child: ListTile(
+                      selected: wide && chat.id == selected?.id,
+                      selectedTileColor: Theme.of(
+                        context,
+                      ).colorScheme.primaryContainer,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(vaultCornerRadius),
+                      ),
+                      onTap: () => openChat(chat, wide),
+                      onLongPress: canManageArchive ? () => showChatActions(chat) : null,
+                      leading: ChatAvatar(chat),
+                      title: Semantics(
+                        label: [
+                          chat.name,
+                          if (chat.locked) 'Locked',
+                          if (chat.pinned) 'Pinned',
+                        ].join(', '),
+                        excludeSemantics: true,
+                        child: Text(chat.name),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Tooltip(
+                            message: 'WhatsApp export',
+                            child: Icon(Icons.chat_bubble_outline, size: 18),
+                          ),
+                          if (chat.locked)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4),
+                              child: Tooltip(
+                                message: 'Locked',
+                                excludeFromSemantics: true,
+                                child: Icon(Icons.lock_outline, size: 16),
+                              ),
+                            ),
+                          if (chat.pinned)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4),
+                              child: Tooltip(
+                                message: 'Pinned',
+                                excludeFromSemantics: true,
+                                child: Icon(Icons.push_pin_outlined, size: 16),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 const Divider(height: 1, indent: 64),
@@ -310,6 +412,8 @@ class _VaultHomeState extends State<VaultHome> {
 
   @override
   void dispose() {
+    lifecycle.dispose();
+    releaseChatAccess();
     query.dispose();
     super.dispose();
   }
@@ -320,29 +424,41 @@ class _VaultHomeState extends State<VaultHome> {
     String? eventId,
     int? eventIndex,
   }) async {
-    if (opening) return;
+    if (opening || changingChat) return;
     opening = true;
+    final epoch = readerEpoch;
     FocusManager.instance.primaryFocus?.unfocus();
     try {
-      final opened = chat.summary ? await openPrivateChat(chat.id) : chat;
+      final locked = chat.summary && await chatNeedsPassword(chat.id);
       if (!mounted) return;
+      if (locked) {
+        final authenticated = await showChatPasswordDialog(
+          context, chatId: chat.id, chatName: chat.name, action: ChatPasswordAction.open,
+        );
+        if (!authenticated) return;
+      }
+      if (!mounted) return;
+      final opened = chat.summary ? await openPrivateChat(chat.id) : chat;
+      if (!mounted || locked && epoch != readerEpoch) return;
       final index = eventId == null
           ? eventIndex
           : opened.events.indexWhere((event) => event.id == eventId);
       if (index != null && index < 0) return;
-      if (wide) {
+      if (wide && !locked) {
         setState(() {
           selected = opened;
           tab = 1;
         });
       } else {
-        Navigator.of(context).push(MaterialPageRoute<void>(
+        protectedReader = locked;
+        final route = Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => ChatReader(
             opened,
             initialEventIndex: index,
             onArchiveChanged: updateArchive,
           ),
         ));
+        if (locked) await route;
       }
     } on Exception {
       if (mounted) {
@@ -351,7 +467,89 @@ class _VaultHomeState extends State<VaultHome> {
         );
       }
     } finally {
+      protectedReader = false;
+      releaseChatAccess();
       opening = false;
+    }
+  }
+
+  Future<void> showChatActions(PreviewChat chat) async {
+    if (opening || changingChat) return;
+    changingChat = true;
+    try {
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('Delete'),
+                onTap: () => Navigator.pop(context, 'delete'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.push_pin_outlined),
+                title: Text(chat.pinned ? 'Unpin' : 'Pin'),
+                onTap: () => Navigator.pop(context, 'pin'),
+              ),
+              if (!chat.locked)
+                ListTile(
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Lock chat'),
+                  onTap: () => Navigator.pop(context, 'lock'),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || action == null) return;
+      switch (action) {
+        case 'lock':
+          final locked = await showChatPasswordDialog(
+            context, chatId: chat.id, chatName: chat.name, action: ChatPasswordAction.lock,
+          );
+          if (!locked || !mounted) return;
+          if (selected?.id == chat.id) setState(() => selected = null);
+        case 'pin':
+          await setArchivePinned(chat.id, !chat.pinned);
+        case 'delete':
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Delete chat?'),
+              content: Text('Delete ${chat.name} and its imports from ChatVault? Original files outside the app stay on your device.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete chat')),
+              ],
+            ),
+          );
+          if (confirmed != true || !mounted) return;
+          setState(() => pendingChatDeletion = chat.id);
+          if (!await confirmDeleteAfterUndoWindow(context, 'Chat scheduled for deletion.') || !mounted) return;
+          await deleteArchivedChat(chat.id);
+          if (mounted) updateArchive(chat.id, null);
+          return;
+      }
+      final library = await loadPrivateArchive();
+      if (!mounted) return;
+      setState(() {
+        archives
+          ..clear()
+          ..addAll(library.chats);
+      });
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('The chat could not be updated.')),
+        );
+      }
+    } finally {
+      changingChat = false;
+      if (mounted && pendingChatDeletion != null) {
+        setState(() => pendingChatDeletion = null);
+      }
     }
   }
 
@@ -379,5 +577,20 @@ class _VaultHomeState extends State<VaultHome> {
         ));
       }
     }
+  }
+}
+
+class _NavigationPill extends StadiumBorder {
+  const _NavigationPill();
+
+  @override
+  bool get preferPaintInterior => false;
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) {
+    return super.getOuterPath(
+      const EdgeInsets.symmetric(vertical: 4).deflateRect(rect),
+      textDirection: textDirection,
+    );
   }
 }

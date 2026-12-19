@@ -2,8 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
+import '../platform/browser_emoji_font.dart'
+    if (dart.library.js_interop) '../platform/browser_emoji_font_web.dart';
 import '../theme/vault_style.dart';
 import 'vault_home.dart';
+
+final _emojiFont = loadVaultEmojiFont(vaultEmojiFamily);
 
 class ChatVaultApp extends StatefulWidget {
   const ChatVaultApp({super.key});
@@ -17,6 +21,7 @@ class _ChatVaultAppState extends State<ChatVaultApp> {
   bool loading = false;
   bool loadFailed = false;
   List<PreviewChat> saved = [];
+  int legacyLocked = 0;
 
   @override
   void initState() {
@@ -30,11 +35,14 @@ class _ChatVaultAppState extends State<ChatVaultApp> {
       loadFailed = false;
     });
     try {
+      final emojiFont = _emojiFont;
       final archive = await loadPrivateArchive();
+      await emojiFont;
       if (!mounted) return;
       setState(() {
         saved = archive.chats;
         light = archive.light;
+        legacyLocked = archive.legacyLocked;
       });
     } on Exception {
       if (mounted) setState(() => loadFailed = true);
@@ -89,6 +97,7 @@ class _ChatVaultAppState extends State<ChatVaultApp> {
         }
         return VaultHome(
           initialArchives: saved,
+          legacyLocked: legacyLocked,
           light: light,
           onThemeChanged: (value) => updateTheme(value, context),
         );

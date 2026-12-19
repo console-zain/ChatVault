@@ -117,6 +117,7 @@ class ArchiveVaultInstrumentation : Instrumentation() {
                 archive.starEvent(id, event.getString("id"), true)
                 credentials.enroll(password).use { vault -> protected = archive.prepareLockedSnapshot(id, vault) }
                 // Recreate the previous schema against an actual populated archive.
+                archive.writableDatabase.execSQL("DROP TABLE conversation_lock")
                 archive.writableDatabase.execSQL("DROP TABLE locked_snapshot")
                 archive.writableDatabase.version = 3
             }
@@ -153,6 +154,32 @@ class ArchiveVaultInstrumentation : Instrumentation() {
                     check(reopened.getJSONArray("imports").getJSONObject(0).getString("id") == stableSource)
                     check(File(restored.noBackupFilesDir, "archive-sources/$id/$stableSource.txt").readBytes().contentEquals(raw))
                     check(archive.resolveMedia(attachmentId)!!.file.readBytes().contentEquals(png))
+                    check(archive.shareableMedia(attachmentId) != null)
+                    check(archive.replaceChatLock(id, null, """{"version":1,"failures":0}"""))
+                    check(archive.resolveMedia(attachmentId) != null)
+                    check(archive.shareableMedia(attachmentId) == null)
+                    check(!archive.replaceChatLock(id, null, "stale"))
+                    check(runCatching { archive.openChat(id) }.isFailure)
+                    check(JSONObject(archive.openChat(id, access = true)).getBoolean("locked"))
+                    archive.pinChat(id, true)
+                    check(JSONObject(archive.openChat(id, access = true)).getBoolean("pinned"))
+                }
+                ArchiveDatabase(restored).use { archive ->
+                    check(archive.chatLockRecord(id) == """{"version":1,"failures":0}""")
+                    check(runCatching { archive.writeBackup(null, false, File(root, "excluded.txt")) }.isFailure)
+                    val lock = archive.chatLockRecord(id)
+                    check(!archive.replaceChatLock(id, "stale", null))
+                    check(archive.chatLockRecord(id) == lock)
+                    check(archive.replaceChatLock(id, lock, null))
+                    check(archive.shareableMedia(attachmentId) != null)
+                    val unlocked = JSONObject(archive.openChat(id))
+                    check(!unlocked.getBoolean("locked"))
+                    check(unlocked.getBoolean("pinned"))
+                    check(unlocked.getJSONArray("messages").getJSONObject(0).getString("id") == originalEvent.getString("id"))
+                    check(archive.replaceChatLock(id, null, lock))
+                    archive.deleteChat(id)
+                    check(archive.chatLockRecord(id) == null)
+                    check(archive.storageSummary()["chats"] == 0L)
                 }
                 RandomAccessFile(File(protected.directory, "$attachmentId.cv"), "rw").use {
                     it.setLength(it.length() - 1)
