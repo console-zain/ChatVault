@@ -1,6 +1,14 @@
+import 'dart:io';
+
 import 'package:chat_vault/import/whatsapp_text_parser.dart';
 
 void main() {
+  final sample = File.fromUri(Platform.script.resolve('../web/sample-chat.txt'));
+  final demo = parseWhatsAppText(sample.readAsStringSync()).events;
+  assert(demo.length == 9);
+  assert(demo.first.date == '2026-12-18');
+  assert(demo.where((event) => event.call != null).single.call?.label == 'Missed voice call');
+
   final events = parseWhatsAppText(
     '[11/28/26, 1:28:09 PM] - [Call]\n'
     '[11/28/26, 1:28:09 PM] - [Call]\n'

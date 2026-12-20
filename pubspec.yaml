@@ -1,5 +1,5 @@
 name: chat_vault
-description: "ChatVault, an Android-first WhatsApp archive reader."
+description: "ChatVault, a local reader for exported WhatsApp chats."
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   archive: ^4.0.7
+  material_ui: ^1.0.0
   web: ^1.1.2
 
 dev_dependencies:
@@ -17,3 +18,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - LICENSE

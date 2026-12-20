@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../archive/archive_models.dart';
@@ -87,13 +87,15 @@ class _VaultHomeState extends State<VaultHome> {
               ),
             ),
             actions: [
-              if (tab == 1)
+              if (tab == 1 && visibleArchives.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: IconButton(
-                    tooltip: 'Import exported chat',
-                    icon: const Icon(Icons.add),
-                    onPressed: () => importChat(wide),
+                  child: VaultPressFeedback(
+                    child: IconButton(
+                      tooltip: 'Import exported chat',
+                      icon: const Icon(Icons.add),
+                      onPressed: () => importChat(wide),
+                    ),
                   ),
                 ),
             ],
@@ -142,7 +144,7 @@ class _VaultHomeState extends State<VaultHome> {
                   ],
                 ),
                 const VerticalDivider(width: 1),
-                if (tab == 1) ...[
+                if (tab == 1 && visibleArchives.isNotEmpty) ...[
                   SizedBox(width: 320, child: library),
                   const VerticalDivider(width: 1),
                   Expanded(
@@ -169,10 +171,8 @@ class _VaultHomeState extends State<VaultHome> {
   Widget mobileNavigation(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final ink = scheme.onSurface;
-    final light = theme.brightness == Brightness.light;
-    final selectedFill = light ? scheme.primary : scheme.primaryContainer;
-    final selectedInk = light ? scheme.onPrimary : scheme.onPrimaryContainer;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final direction = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -191,45 +191,34 @@ class _VaultHomeState extends State<VaultHome> {
               radius: 999,
               tintOpacity: .66,
               padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Row(
+              child: Stack(
                 children: [
-                  for (var i = 0; i < labels.length; i++)
-                    Expanded(
-                      child: Semantics(
-                        selected: tab == i,
-                        button: true,
-                        inMutuallyExclusiveGroup: true,
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            customBorder: const _NavigationPill(),
-                            focusColor: light && tab == i
-                                ? scheme.onPrimary.withValues(alpha: .16)
-                                : scheme.primary.withValues(alpha: .24),
-                            onTap: () {
-                              FocusManager.instance.primaryFocus?.unfocus();
-                              setState(() => tab = i);
-                            },
-                            child: Ink(
-                              decoration: ShapeDecoration(
-                                color: tab == i ? selectedFill : Colors.transparent,
-                                shape: const _NavigationPill(),
-                              ),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(minHeight: 48),
-                                child: Center(
-                                  heightFactor: 1,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                                    child: Text(
-                                      labels[i],
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: tab == i ? selectedInk : ink,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FractionallySizedBox(
+                          widthFactor: 1 / labels.length,
+                          heightFactor: 1,
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(end: tab.toDouble()),
+                            duration: reducedMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                            curve: const Cubic(.77, 0, .175, 1),
+                            builder: (context, position, child) => FractionalTranslation(
+                              translation: Offset(position * direction, 0),
+                              child: child,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: DecoratedBox(
+                                decoration: ShapeDecoration(
+                                  color: scheme.primaryContainer,
+                                  shape: StadiumBorder(
+                                    side: theme.brightness == Brightness.light
+                                        ? BorderSide(color: scheme.primary, width: 2)
+                                        : BorderSide.none,
                                   ),
                                 ),
                               ),
@@ -238,6 +227,45 @@ class _VaultHomeState extends State<VaultHome> {
                         ),
                       ),
                     ),
+                  ),
+                  Row(
+                    children: [
+                      for (var i = 0; i < labels.length; i++)
+                        Expanded(
+                          child: Semantics(
+                            selected: tab == i,
+                            button: true,
+                            inMutuallyExclusiveGroup: true,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: InkWell(
+                                customBorder: const _NavigationPill(),
+                                focusColor: scheme.primary.withValues(alpha: .24),
+                                onTap: () => setState(() => tab = i),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(minHeight: 48),
+                                  child: Center(
+                                    heightFactor: 1,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                                      child: Text(
+                                        labels[i],
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: tab == i ? scheme.onPrimaryContainer : scheme.onSurface,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -295,38 +323,43 @@ class _VaultHomeState extends State<VaultHome> {
     ];
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: Semantics(
-            label: 'Search chat names',
-            child: TextField(
-              controller: query,
-              onChanged: (_) => setState(() {}),
-              decoration: vaultSearchDecoration(
-                context,
-                hint: 'Search chat names',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: query.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        onPressed: () => setState(query.clear),
-                        icon: const Icon(Icons.close),
-                      ),
+        if (visible.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Semantics(
+              label: 'Search chat names',
+              child: TextField(
+                controller: query,
+                onChanged: (_) => setState(() {}),
+                decoration: vaultSearchDecoration(
+                  context,
+                  hint: 'Search chat names',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: query.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () => setState(query.clear),
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
               ),
             ),
           ),
-        ),
         Expanded(
           child: ListView(
             key: const PageStorageKey('chat-library'),
             padding: EdgeInsets.fromLTRB(12, 0, 12, bottomInset),
             children: [
               if (visible.isEmpty)
-                ListTile(
-                  title: const Text('Import a WhatsApp export'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => importChat(wide),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    4,
+                    ((MediaQuery.sizeOf(context).height - 420) * .25).clamp(24.0, 144.0),
+                    4,
+                    20,
+                  ),
+                  child: Center(child: _EmptyChats(onImport: () => importChat(wide))),
                 )
               else if (filtered.isEmpty)
                 const Padding(
@@ -578,6 +611,117 @@ class _VaultHomeState extends State<VaultHome> {
       }
     }
   }
+}
+
+class _EmptyChats extends StatelessWidget {
+  const _EmptyChats({required this.onImport});
+
+  final VoidCallback onImport;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 384),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(vaultCornerRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: AspectRatio(
+                aspectRatio: 7 / 4,
+                child: CustomPaint(painter: _ChatSketch(colors)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Semantics(
+            header: true,
+            child: Text(
+              'Your chats start here',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Bring in a WhatsApp export to read it here. Choose files or a folder.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 24),
+          VaultPressFeedback(
+            child: FilledButton.icon(
+              onPressed: onImport,
+              icon: const Icon(Icons.add),
+              label: const Text('Import a WhatsApp export', textAlign: TextAlign.center),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                visualDensity: VisualDensity.standard,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatSketch extends CustomPainter {
+  const _ChatSketch(this.colors);
+
+  final ColorScheme colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 280, size.height / 160);
+    final fill = Paint();
+    final outline = Paint()
+      ..color = colors.outlineVariant
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final line = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3;
+    void bubble(Rect bounds, bool trailing) {
+      final tail = trailing ? bounds.right - 12 : bounds.left + 12;
+      final shape = Path()..addRRect(RRect.fromRectAndRadius(bounds, const Radius.circular(12)));
+      final tip = Path()
+        ..moveTo(tail, bounds.bottom - 8)
+        ..lineTo(tail + (trailing ? 10 : -10), bounds.bottom + 5)
+        ..lineTo(tail + (trailing ? -6 : 6), bounds.bottom - 4)
+        ..close();
+      final body = Path.combine(PathOperation.union, shape, tip);
+      fill.color = trailing
+          ? Color.lerp(colors.surface, colors.primaryContainer, .65)!
+          : colors.surfaceContainerHighest;
+      canvas.drawPath(body, fill);
+      canvas.drawPath(body, outline);
+      line.color = colors.onSurfaceVariant.withValues(alpha: .5);
+      final x = bounds.left + 14;
+      final y = bounds.top + 15;
+      canvas.drawLine(Offset(x, y), Offset(bounds.right - 16, y), line);
+      line.color = line.color.withValues(alpha: .28);
+      canvas.drawLine(Offset(x, y + 10), Offset(bounds.center.dx + 4, y + 10), line);
+    }
+
+    bubble(const Rect.fromLTWH(136, 7, 120, 38), true);
+    bubble(const Rect.fromLTWH(22, 42, 103, 38), false);
+    bubble(const Rect.fromLTWH(152, 77, 106, 38), true);
+    bubble(const Rect.fromLTWH(28, 112, 121, 38), false);
+  }
+
+  @override
+  bool shouldRepaint(_ChatSketch oldDelegate) => colors != oldDelegate.colors;
 }
 
 class _NavigationPill extends StadiumBorder {

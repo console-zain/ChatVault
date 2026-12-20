@@ -129,7 +129,7 @@ async function check() {
     await label('Light theme').waitFor();
     await tab('Chats').click();
 
-    await label('Import a WhatsApp export').click();
+    await button('Import a WhatsApp export').click();
     if (process.env.CHATVAULT_UI_CAPTURES) {
       await button('Choose file').waitFor();
       assert.match(await snapshot(), /Choose a WhatsApp export/);
@@ -261,7 +261,7 @@ async function check() {
     await details.click();
     await button('Delete import').click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete import', exact: true }).click();
-    await label('Import a WhatsApp export').waitFor({ timeout: 12000 });
+    await button('Import a WhatsApp export').waitFor({ timeout: 12000 });
 
     await tab('Settings').click();
     const dateOrderSetting = page.getByRole('button', { name: /^Import date order/ });
@@ -289,7 +289,7 @@ async function check() {
       await button('Open chat').click();
     };
     async function importLockedFixture(name, password, group = false) {
-      await button('Import exported chat').click();
+      await button('Import a WhatsApp export').or(button('Import exported chat')).click();
       const fixture = group
         ? original.replaceAll(' - You:', ' - Alex:') + '\n02/06/26, 4:28 PM - Taylor: Third sender' +
           '\n[02/06/26, 4:28:30 PM] - You added Taylor. Send message history'
@@ -604,7 +604,7 @@ async function check() {
       await (await pending).setFiles(files);
     };
     const zipFile = { name: 'WhatsApp.zip', mimeType: 'application/zip', buffer: zipImport };
-    await button('Import exported chat').click();
+    await button('Import a WhatsApp export').or(button('Import exported chat')).click();
     await pickImport([{ ...zipFile, buffer: zipImport.subarray(0, zipImport.length - 22) }]);
     await label('This ZIP is damaged, unsupported, or exceeds the import limits.').waitFor();
     assert.deepEqual(await archiveState(false), restored);
@@ -613,7 +613,7 @@ async function check() {
     await button('Back').click();
     assert.deepEqual(await archiveState(false), restored);
 
-    await button('Import exported chat').click();
+    await button('Import a WhatsApp export').or(button('Import exported chat')).click();
     await pickImport([
       { name: 'Loose example.txt', mimeType: 'text/plain', buffer: Buffer.from(zipText) },
       { name: 'sample.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 sample') },
@@ -622,7 +622,7 @@ async function check() {
     await button('Back').click();
     assert.deepEqual(await archiveState(false), restored);
 
-    await button('Import exported chat').click();
+    await button('Import a WhatsApp export').or(button('Import exported chat')).click();
     await pickImport([zipFile]);
     await page.getByRole('group', { name: /3 of 4 named attachments matched/ }).waitFor();
     await page.getByRole('switch', { name: /Keep 1 unattached files/ }).click();

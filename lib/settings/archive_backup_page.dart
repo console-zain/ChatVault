@@ -1,7 +1,7 @@
 import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../archive/archive_store.dart';
 import '../archive/archive_models.dart';

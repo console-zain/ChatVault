@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'whatsapp_import_candidate.dart';
 import 'whatsapp_text_parser.dart';

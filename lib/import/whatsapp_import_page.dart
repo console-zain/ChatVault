@@ -3,12 +3,13 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../archive/archive_merge.dart';
 import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
+import '../theme/vault_style.dart';
 import 'whatsapp_archive_messages.dart';
 import 'whatsapp_import_candidate.dart';
 import 'whatsapp_folder_review.dart';
@@ -313,6 +314,7 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
             (target.sourceAliases[label] ?? label) == target.ownSender);
     final canAppend = target == null || sameChat &&
         !senderAlreadyMapped && !hasIdentityConflict && unfamiliar(target).every(aliases.containsKey);
+    final canSave = !busy && (target != null || name.text.trim().isNotEmpty) && canAppend;
     final overlap = target != null && reviewing && merge && canAppend
         ? compareArchiveOverlap(target.events, events, keys, sourcePairs: target.adjacentSourcePairs)
         : null;
@@ -393,6 +395,7 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
                       TextField(
                         controller: name,
                         maxLength: 120,
+                        autofillHints: null,
                         onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(labelText: 'Chat name'),
                       ),
@@ -523,17 +526,16 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    FilledButton(
-                      style: primaryButton,
-                      onPressed: !busy &&
-                              (target != null || name.text.trim().isNotEmpty) &&
-                              canAppend
-                          ? openConversation
-                          : null,
-                      child: Text(
-                        saving ? 'Saving…' : canManageArchive
-                            ? candidateIndex + 1 < candidates.length ? 'Save and review next' : 'Save and open chat'
-                            : 'Open for this session',
+                    VaultPressFeedback(
+                      enabled: canSave,
+                      child: FilledButton(
+                        style: primaryButton,
+                        onPressed: canSave ? openConversation : null,
+                        child: Text(
+                          saving ? 'Saving…' : canManageArchive
+                              ? candidateIndex + 1 < candidates.length ? 'Save and review next' : 'Save and open chat'
+                              : 'Open for this session',
+                        ),
                       ),
                     ),
                     if (candidates.length > 1)
@@ -564,10 +566,13 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
                       ),
                     ),
                     const SizedBox(height: 24),
-                    FilledButton(
-                      style: primaryButton,
-                      onPressed: busy ? null : folderMode ? chooseFolder : chooseFile,
-                      child: Text(folderMode ? 'Choose folder' : 'Choose file'),
+                    VaultPressFeedback(
+                      enabled: !busy,
+                      child: FilledButton(
+                        style: primaryButton,
+                        onPressed: busy ? null : folderMode ? chooseFolder : chooseFile,
+                        child: Text(folderMode ? 'Choose folder' : 'Choose file'),
+                      ),
                     ),
                   ] else
                     Card(
@@ -596,10 +601,13 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
                               style: secondary,
                             ),
                             const SizedBox(height: 20),
-                            FilledButton(
-                              style: primaryButton,
-                              onPressed: busy ? null : chooseFile,
-                              child: const Text('Choose file'),
+                            VaultPressFeedback(
+                              enabled: !busy,
+                              child: FilledButton(
+                                style: primaryButton,
+                                onPressed: busy ? null : chooseFile,
+                                child: const Text('Choose file'),
+                              ),
                             ),
                           ],
                         ),
@@ -618,40 +626,48 @@ class _WhatsAppImportState extends State<WhatsAppImport> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final selected = folderMode == folder;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
-      side: BorderSide(color: selected ? colors.primary : colors.outline),
-    );
+    final radius = BorderRadius.circular(vaultCornerRadius);
     return Semantics(
       checked: selected,
       inMutuallyExclusiveGroup: true,
       enabled: !busy,
-      child: Material(
-        color: selected ? colors.primaryContainer : colors.surface,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: busy ? null : () => setState(() {
-            folderMode = folder;
-            error = null;
-          }),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Icon(
-                    selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                    size: 20,
-                    color: selected ? colors.primary : colors.onSurfaceVariant,
+      child: AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 140),
+        curve: const Cubic(.23, 1, .32, 1),
+        decoration: BoxDecoration(
+          color: selected ? colors.primaryContainer : colors.surface,
+          borderRadius: radius,
+          border: Border.all(color: selected ? colors.primary : colors.outline),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: busy ? null : () => setState(() {
+              folderMode = folder;
+              error = null;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Icon(
+                      selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: selected ? colors.primary : colors.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Icon(icon, size: 48, color: selected ? colors.primary : colors.onSurface),
-                const SizedBox(height: 12),
-                Text(label, textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
-              ],
+                  const SizedBox(height: 12),
+                  Icon(icon, size: 48, color: selected ? colors.primary : colors.onSurface),
+                  const SizedBox(height: 12),
+                  Text(label, textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+                ],
+              ),
             ),
           ),
         ),

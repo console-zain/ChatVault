@@ -13,7 +13,7 @@
 
 Vercel Hobby is the chosen host for the portfolio release. Serve the prebuilt web app at a dedicated production HTTPS address and keep that address stable because IndexedDB is scoped to the origin. [Vercel Hobby](https://vercel.com/docs/plans/hobby)
 
-Browser WhatsApp ZIP and companion-file import, attachment viewing and download, and portable backups are implemented. Hosted verification, licensing, accessibility and large-archive checks are open.
+Browser WhatsApp ZIP and folder import, attachment viewing and download, and portable backups are implemented. The MIT license and fictional sample ship with the static build. The local Edge release audit covers keyboard export, reflow, contrast, and a 24,000-message import, search, and backup. Deployment and verification on the production HTTPS origin remain open.
 
 ## Edge folder import
 

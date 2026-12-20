@@ -50,7 +50,7 @@ async function checkRelease({ page, tab, button, label, reader, snapshot, detail
     await control.focus();
     await control.press(key);
   };
-  await keyboard(button('Import exported chat'));
+  await keyboard(button('Import a WhatsApp export'));
   await button('Choose file').waitFor();
   const choose = page.waitForEvent('filechooser');
   await keyboard(button('Choose file'));
@@ -60,8 +60,12 @@ async function checkRelease({ page, tab, button, label, reader, snapshot, detail
   await button('Save and open chat').waitFor({ timeout: 45000 });
   result.reviewMs = Math.round(performance.now() - start);
   assert.match(await snapshot(), /24000 Entries/);
+  const save = button('Save and open chat');
+  await page.getByRole('textbox', { name: 'Chat name' }).click();
+  await page.keyboard.press('Tab');
+  await save.and(page.locator(':focus')).waitFor();
   start = performance.now();
-  await keyboard(button('Save and open chat'));
+  await page.keyboard.press('Enter');
   await button('Search messages').waitFor({ timeout: 45000 });
   result.saveAndOpenMs = Math.round(performance.now() - start);
   console.log('Large archive import:', JSON.stringify(result));
@@ -204,10 +208,12 @@ async function checkRelease({ page, tab, button, label, reader, snapshot, detail
   };
   const selectedTab = await lightTabPixel('Settings');
   const unselectedTab = await lightTabPixel('Calls');
-  const selectionContrast = contrast(selectedTab, unselectedTab);
-  const selectionTextContrast = contrast('ffffff', selectedTab);
+  const selectedBounds = await tab('Settings').boundingBox();
+  const indicatorOutline = await pixelAt(page, selectedBounds.x + selectedBounds.width / 2, selectedBounds.y + 5);
+  const selectionContrast = Math.min(contrast(indicatorOutline, selectedTab), contrast(indicatorOutline, unselectedTab));
+  const selectionTextContrast = contrast('234218', selectedTab);
   assert.ok(selectionContrast >= 3 && selectionTextContrast >= 4.5,
-    `Light tab contrast was ${selectionContrast.toFixed(2)}:1 between tabs, ${selectionTextContrast.toFixed(2)}:1 for the selected label (#${selectedTab} on #${unselectedTab})`);
+    `Light tab contrast was ${selectionContrast.toFixed(2)}:1 for the outline and ${selectionTextContrast.toFixed(2)}:1 for the selected label`);
   result.lightSelectedTab = {
     indicatorContrast: Number(selectionContrast.toFixed(2)),
     labelContrast: Number(selectionTextContrast.toFixed(2)),

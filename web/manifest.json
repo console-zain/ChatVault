@@ -3,8 +3,8 @@
   "short_name": "ChatVault",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#111315",
-  "theme_color": "#111315",
-  "description": "Offline chat archive preview",
+  "background_color": "#0d0f10",
+  "theme_color": "#0d0f10",
+  "description": "Read and organize exported WhatsApp chats on your device.",
   "prefer_related_applications": false
 }

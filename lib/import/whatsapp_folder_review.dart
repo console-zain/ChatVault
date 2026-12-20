@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
 import '../archive/browser_archive.dart' show FolderImportResult;
+import '../theme/vault_style.dart';
 import 'whatsapp_folder_sources.dart';
 
 class WhatsAppFolderReview extends StatefulWidget {
@@ -352,10 +353,13 @@ class _WhatsAppFolderReviewState extends State<WhatsAppFolderReview> {
                         const Divider(height: 1),
                         Padding(
                           padding: const EdgeInsets.all(16),
-                          child: FilledButton(
-                            style: primaryButton,
-                            onPressed: busy ? null : save,
-                            child: const Text('Save and open chat'),
+                          child: VaultPressFeedback(
+                            enabled: !busy,
+                            child: FilledButton(
+                              style: primaryButton,
+                              onPressed: busy ? null : save,
+                              child: const Text('Save and open chat'),
+                            ),
                           ),
                         ),
                       ],

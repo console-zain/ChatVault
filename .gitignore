@@ -36,8 +36,8 @@ migrate_working_dir/
 /.vercel/
 
 # Private exports and local credentials
-/*.zip
-/*WhatsApp Chat*.txt
+*.zip
+*WhatsApp Chat*.txt
 .env
 .env.*
 !.env.example

@@ -70,7 +70,48 @@ async function checkFolderImport({ page, button, details, makeZip, label }) {
       }
     });
 
-    await button('Import exported chat').click();
+    const tab = name => page.getByRole('button', { name: new RegExp(`^${name}( Tab \\d of \\d)?$`) });
+    const heading = name => page.getByRole('heading', { name, exact: true });
+    await tab('Calls').click();
+    await heading('Calls').waitFor();
+    if (process.env.CHATVAULT_UI_CAPTURES) {
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: path.join(process.env.CHATVAULT_UI_CAPTURES, 'navigation-calls.png') });
+    }
+    await tab('Chats').click();
+    await heading('Chats').waitFor();
+    const firstImport = button('Import a WhatsApp export');
+    await firstImport.waitFor();
+    assert.equal(await page.getByRole('textbox', { name: 'Search chat names' }).count(), 0);
+    const holdImport = async name => {
+      const bounds = await firstImport.boundingBox();
+      assert(bounds);
+      await page.reload();
+      const semantics = page.locator('flt-semantics-placeholder');
+      await semantics.waitFor({ state: 'attached' });
+      await page.waitForTimeout(300);
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(180);
+      await page.screenshot({ path: path.join(process.env.CHATVAULT_UI_CAPTURES, name) });
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+      await semantics.evaluate(node => node.click());
+      await firstImport.waitFor();
+    };
+    if (process.env.CHATVAULT_UI_CAPTURES) {
+      await page.screenshot({ path: path.join(process.env.CHATVAULT_UI_CAPTURES, 'empty-chats.png') });
+      await holdImport('import-pressed.png');
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await tab('Settings').press('Enter');
+    await heading('Settings').waitFor();
+    assert.equal(await tab('Settings').and(page.locator(':focus')).count(), 1);
+    await tab('Chats').press('Enter');
+    await heading('Chats').waitFor();
+    if (process.env.CHATVAULT_UI_CAPTURES) await holdImport('import-pressed-reduced.png');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await firstImport.press('Enter');
     await pick(mixed);
     await label('Do these exports belong to the same chat?').waitFor();
     const sameChat = button('Same chat');

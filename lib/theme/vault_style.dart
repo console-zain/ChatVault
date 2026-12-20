@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerEvent, kPrimaryButton;
+import 'package:material_ui/material_ui.dart';
 
 import '../archive/archive_models.dart';
 
@@ -87,6 +88,45 @@ ThemeData vaultTheme(Brightness brightness) {
       ),
     ),
   );
+}
+
+class VaultPressFeedback extends StatefulWidget {
+  const VaultPressFeedback({super.key, required this.child, this.enabled = true});
+
+  final Widget child;
+  final bool enabled;
+
+  @override
+  State<VaultPressFeedback> createState() => _VaultPressFeedbackState();
+}
+
+class _VaultPressFeedbackState extends State<VaultPressFeedback> {
+  int? pointer;
+
+  void release(PointerEvent event) {
+    if (pointer == event.pointer) setState(() => pointer = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final enabled = widget.enabled && !reducedMotion;
+    return Listener(
+      onPointerDown: enabled ? (event) {
+        if (pointer == null && (event.buttons & kPrimaryButton) != 0) {
+          setState(() => pointer = event.pointer);
+        }
+      } : null,
+      onPointerUp: release,
+      onPointerCancel: release,
+      child: AnimatedScale(
+        scale: enabled && pointer != null ? .97 : 1,
+        duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 120),
+        curve: const Cubic(.23, 1, .32, 1),
+        child: widget.child,
+      ),
+    );
+  }
 }
 
 class GlassSurface extends StatelessWidget {

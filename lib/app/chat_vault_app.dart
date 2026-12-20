@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../archive/archive_models.dart';
 import '../archive/archive_store.dart';
@@ -71,7 +71,7 @@ class _ChatVaultAppState extends State<ChatVaultApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Chat Vault',
+      title: 'ChatVault',
       debugShowCheckedModeBanner: false,
       theme: vaultTheme(Brightness.light),
       darkTheme: vaultTheme(Brightness.dark),
